@@ -7,6 +7,9 @@ tankobon import backup.tachibk --data ./data --dry-run   # says what it would do
 tankobon import backup.tachibk --data ./data
 ```
 
+Or let the first start do it: `TANKOBON_IMPORT_FROM` names a folder of backups, such as Suwayomi's `backups/`, mounted
+read-only. The newest is imported once; `imported-from` in the data folder says which. Delete that file to import again.
+
 - **What comes over:** the library, categories, and for each chapter whether it is read or bookmarked, the page, when you last read
   it and for how long.
 - **Nothing is taken away.** What tankobon already knows stays; read on either side is read. Importing again is harmless.

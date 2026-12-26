@@ -36,6 +36,8 @@ pub struct AppState {
     pub decoded: Arc<DecodeCache>,
     /// At most this many pages decode at once: decoding is the only thing here that needs real memory.
     pub decode_slots: Arc<tokio::sync::Semaphore>,
+    /// Folders in the library that are not series.
+    pub ignore: Arc<Vec<String>>,
     /// The extension sidecar (online sources), started on demand.
     pub bridge: Arc<tankobon_bridge::Bridge>,
     /// The sidecar's own folder (its `extensions/` jars, temp files).
@@ -78,6 +80,7 @@ impl AppState {
             library,
             decoded: Arc::new(DecodeCache::new(cache_dir, 512 << 20)),
             decode_slots: Arc::new(tokio::sync::Semaphore::new(2)),
+            ignore: Arc::default(),
             bridge: tankobon_bridge::Bridge::new(None),
             bridge_data: side.join("bridge"),
             repo_cache: side.join("repos"),
@@ -103,6 +106,12 @@ impl AppState {
         self
     }
 
+    /// With folders in the library that are left alone: raw volumes kept beside the series, say.
+    pub fn with_ignored(mut self, folders: Vec<String>) -> Self {
+        self.ignore = Arc::new(folders);
+        self
+    }
+
     /// With a folder of raw volumes for Prepare to read. Its pages, half-done work and logs go under `work`.
     pub fn with_raw(mut self, raw: Option<PathBuf>, work: PathBuf) -> Self {
         self.prepare = Arc::new(prepare::Prepare::new(raw, work));
@@ -124,10 +133,10 @@ impl AppState {
 
 /// Scans the library folder and brings the index in line with it.
 pub async fn scan_library(st: &AppState) -> Result<SyncReport, String> {
-    let root = st.library.clone();
+    let (root, ignore) = (st.library.clone(), st.ignore.clone());
     let store = st.store.clone();
     tokio::task::spawn_blocking(move || {
-        let scan = tankobon_files::scan_library(&root).map_err(|e| format!("{}: {e}", root.display()))?;
+        let scan = tankobon_files::scan_library(&root, &ignore).map_err(|e| format!("{}: {e}", root.display()))?;
         let mut s = store.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         s.sync_downloaded(&scan, api::now()).map_err(|e| e.to_string())?;
         s.sync_local(&scan, api::now()).map_err(|e| e.to_string())

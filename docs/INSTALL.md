@@ -17,7 +17,9 @@ yourself ([AUTH.md](AUTH.md)):
 
     podman run ... tankobon serve --listen 0.0.0.0:4567 --auth proxy --trusted-proxy 10.0.0.2/32
 
-Other settings: `TANKOBON_EXTENSION_REPOS` (repository addresses to start with, comma-separated) and `TANKOBON_FLARESOLVERR`.
+Other settings: `TANKOBON_EXTENSION_REPOS` (repository addresses to start with, comma-separated) and `TANKOBON_FLARESOLVERR`,
+`TANKOBON_IGNORE` (folders in the library that are not series, comma-separated) and `TANKOBON_IMPORT_FROM` (a folder of
+backups: the newest is imported at the first start).
 
 To bring an existing library over, stop the server and run the import with the same `/data` ([IMPORT.md](IMPORT.md)):
 

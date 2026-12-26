@@ -16,10 +16,13 @@
 //! bridge folder, online sources are hidden and everything else works. `TANKOBON_EXTENSION_REPOS` lists extension
 //! repositories (index.pb addresses, comma-separated) to use until the owner saves a list of their own.
 //!
+//! `TANKOBON_IGNORE` names folders in the library that are not series (comma-separated). `TANKOBON_IMPORT_FROM` is a
+//! folder of Suwayomi's or Mihon's backups: the newest is imported at the first start (docs/IMPORT.md).
+//!
 //! Who may do what: `--auth none` (the default: whoever reaches the address) or `--auth proxy`, where a reverse proxy at
 //! `--trusted-proxy` signs people in and `--full-group` and `--read-group` say what its groups may do (docs/AUTH.md).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use tankobon_server::auth::{Auth, Cidr, Proxy};
 
@@ -99,6 +102,37 @@ fn import(args: &[String]) -> Result<(), String> {
         println!("  {n} series need an extension that is not installed yet: {name} ({id})");
     }
     Ok(())
+}
+
+/// The newest backup in `folder`, by the date in its name (Suwayomi's end in it) and then by its time.
+fn newest_backup(folder: &Path) -> std::io::Result<Option<PathBuf>> {
+    let mut all: Vec<_> = std::fs::read_dir(folder)?
+        .filter_map(|e| {
+            let e = e.ok()?;
+            let p = e.path();
+            (p.extension()? == "tachibk").then(|| (e.metadata().and_then(|m| m.modified()).ok(), p))
+        })
+        .collect();
+    all.sort();
+    Ok(all.pop().map(|(_, p)| p))
+}
+
+/// Imports the newest backup in `folder`, once: a mark in `data` keeps later starts from doing it again. A failure
+/// is told and tried again at the next start; the server runs without it.
+fn import_once(folder: &Path, data: &Path) {
+    let mark = data.join("imported-from");
+    if mark.exists() {
+        return;
+    }
+    let done = newest_backup(folder).map_err(|e| e.to_string()).and_then(|f| {
+        let f = f.ok_or("no .tachibk file there")?;
+        eprintln!("first start: importing {}", f.display());
+        import(&[f.to_string_lossy().into_owned(), "--data".into(), data.to_string_lossy().into_owned()])?;
+        std::fs::write(&mark, format!("{}\n", f.display())).map_err(|e| e.to_string())
+    });
+    if let Err(e) = done {
+        eprintln!("importing from {}: {e}", folder.display());
+    }
 }
 
 /// Whether a server answers at `addr`: for a container's health check, which has no curl.
@@ -185,6 +219,9 @@ fn serve(args: &[String]) -> Result<(), String> {
     let auth = sign_in(proxied, trusted, full, read)?;
     eprintln!("signing in: {}", auth.describe());
     std::fs::create_dir_all(&data).map_err(|e| format!("{}: {e}", data.display()))?;
+    if let Some(folder) = std::env::var_os("TANKOBON_IMPORT_FROM").filter(|v| !v.is_empty()) {
+        import_once(Path::new(&folder), &data);
+    }
     let store = tankobon_store::Store::open(&data.join("tankobon.db")).map_err(|e| e.to_string())?;
     let library = library.unwrap_or_else(|| data.join("library"));
     std::fs::create_dir_all(&library).map_err(|e| format!("{}: {e}", library.display()))?;
@@ -217,9 +254,12 @@ fn serve(args: &[String]) -> Result<(), String> {
         .filter(|u| !u.is_empty())
         .map(str::to_owned)
         .collect();
+    let ignore = std::env::var("TANKOBON_IGNORE").unwrap_or_default();
+    let ignore = ignore.split(',').map(str::trim).filter(|n| !n.is_empty()).map(str::to_owned).collect();
     let state = tankobon_server::AppState::new(store, library, data.join("cache").join("pages"))
         .with_bridge(cfg, bridge_data, data.join("cache").join("repos"))
         .with_default_repos(default_repos)
+        .with_ignored(ignore)
         .with_raw(raw, data.join("cache").join("prepare"))
         .with_auth(auth);
 
@@ -261,6 +301,25 @@ fn serve(args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_newest_backup_is_imported_once() {
+        let d = tempfile::tempdir().expect("dir");
+        let (from, data) = (d.path().join("backups"), d.path().join("data"));
+        std::fs::create_dir_all(&from).expect("mkdir");
+        std::fs::create_dir_all(&data).expect("mkdir");
+        assert_eq!(newest_backup(&from).expect("read"), None);
+        let day = |n: u64| std::time::UNIX_EPOCH + std::time::Duration::from_secs(n * 86400);
+        for (name, at) in [("b.tachibk", 9), ("a.tachibk", 10), ("z.txt", 11)] {
+            let f = std::fs::File::create(from.join(name)).expect("create");
+            f.set_modified(day(at)).expect("time");
+        }
+        assert_eq!(newest_backup(&from).expect("read"), Some(from.join("a.tachibk")));
+        // Empty files are no backups: no mark, so the next start tries again.
+        std::fs::write(from.join("a.tachibk"), b"junk").expect("write");
+        import_once(&from, &data);
+        assert!(!data.join("imported-from").exists());
+    }
 
     #[test]
     fn a_proxy_must_be_named_and_groups_have_defaults() {

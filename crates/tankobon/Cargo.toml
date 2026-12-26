@@ -20,5 +20,8 @@ tankobon-server.workspace = true
 tankobon-bridge.workspace = true
 tokio.workspace = true
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [lints]
 workspace = true

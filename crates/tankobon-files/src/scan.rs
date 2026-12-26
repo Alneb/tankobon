@@ -74,12 +74,13 @@ fn hidden(name: &str) -> bool {
     name.starts_with('.') || name.starts_with('@') || name == "#recycle"
 }
 
-/// Every series folder in the library. Folders with no chapters and no `series.json` are skipped.
-pub fn scan_library(root: &Path) -> Result<Vec<ScannedSeries>, FilesError> {
+/// Every series folder in the library but those named in `ignore`. Folders with no chapters and no `series.json` are
+/// skipped.
+pub fn scan_library(root: &Path, ignore: &[String]) -> Result<Vec<ScannedSeries>, FilesError> {
     let mut out = Vec::new();
     for e in std::fs::read_dir(root)?.filter_map(Result::ok) {
         let Ok(name) = e.file_name().into_string() else { continue };
-        if hidden(&name) || !e.file_type().is_ok_and(|t| t.is_dir()) {
+        if hidden(&name) || ignore.contains(&name) || !e.file_type().is_ok_and(|t| t.is_dir()) {
             continue;
         }
         let s = scan_series(root, &name)?;
@@ -176,7 +177,10 @@ mod tests {
         std::fs::create_dir_all(root.join("Empty")).expect("mkdir");
         std::fs::create_dir_all(root.join(".trash/Thing")).expect("mkdir");
 
-        let lib = scan_library(root).expect("scan");
+        let lib = scan_library(root, &[]).expect("scan");
+        let without = scan_library(root, &["a".to_owned(), lib[0].dir.clone()]).expect("scan");
+        assert_eq!(without.len(), lib.len() - 1);
+        assert!(without.iter().all(|s| s.dir != lib[0].dir));
         assert_eq!(lib.len(), 1);
         let s = &lib[0];
         assert_eq!((s.dir.as_str(), s.title(), s.cover.as_deref()), ("Alpha", "The Alpha", Some("cover.webp")));

@@ -1725,6 +1725,7 @@ dependencies = [
  "tankobon-import",
  "tankobon-server",
  "tankobon-store",
+ "tempfile",
  "tokio",
 ]
 
