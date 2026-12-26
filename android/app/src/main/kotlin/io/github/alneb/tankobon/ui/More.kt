@@ -75,6 +75,8 @@ fun MoreScreen(nav: Nav) {
   val here by app.offline.here.collectAsStateWithLifecycle()
   val queue by app.offline.queue.collectAsStateWithLifecycle()
   var leaving by rememberSaveable { mutableStateOf(false) }
+  val notes by app.notes.all.collectAsStateWithLifecycle()
+  val unsent = notes.values.sumOf { n -> n.pages.keys.count { it in n.unsent || it !in n.stamps } }
   Page("More", null) {
     part {
       newer?.let { build ->
@@ -84,7 +86,7 @@ fun MoreScreen(nav: Nav) {
       }
       Toggle("Incognito", app.prefs.incognito, "Your place is kept, History stays as it is") { app.prefs.incognito = it }
       Line("Downloads", listOfNotNull("${here.size} on this device", "${queue.size} on their way".takeIf { queue.isNotEmpty() }).joinToString(" · "), pic = Pic.DOWNLOAD, onClick = { nav.go(Spot.Chapters) })
-      Line("Notes", "What you wrote on pages, on this device", pic = Pic.PEN, onClick = { nav.go(Spot.Notes) })
+      Line("Notes", "What you wrote on pages", pic = Pic.PEN, onClick = { nav.go(Spot.Notes) })
       if (!app.prefs.guest) {
         Line("Categories", pic = Pic.TAG, onClick = { nav.go(Spot.Categories) })
         Line("Extensions", "Where series come from", pic = Pic.BROWSE, onClick = { nav.go(Spot.Extensions) })
@@ -97,11 +99,11 @@ fun MoreScreen(nav: Nav) {
       val about = rememberAnswer("about") { app.net.get<About>("/api/about") }
       Line(app.prefs.server.orEmpty().substringAfter("://"), about.value?.let { "tankobon ${it.version} · ${it.library} series" } ?: about.error, pic = Pic.LIBRARY)
       if (app.prefs.guest) Small("You read as a guest: what you read is remembered on this device only.", Modifier.padding(horizontal = 16.dp), lines = 3)
-      Line("Leave this server", "Chapters and notes kept here go too", pic = Pic.CLOSE, bad = true, onClick = { leaving = true })
+      Line("Leave this server", "Chapters kept here go too", pic = Pic.CLOSE, bad = true, onClick = { leaving = true })
       Small("This app: ${BuildConfig.VERSION_NAME}", Modifier.padding(16.dp), colours.faint)
     }
   }
-  if (leaving) Ask("Leave this server?", "Everything of it on this device goes, also what you wrote on pages. The server keeps what it knows.", "Leave", { leaving = false }) { app.scope.attempt(app) { app.leave() } }
+  if (leaving) Ask("Leave this server?", if (unsent > 0) "Everything of it on this device goes, also what you wrote on ${many(unsent, "page")}, which the server doesn’t have yet." else "Everything of it on this device goes. The server keeps what it knows.", "Leave", { leaving = false }) { app.scope.attempt(app) { app.leave() } }
 }
 
 @Composable

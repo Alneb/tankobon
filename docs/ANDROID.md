@@ -57,8 +57,10 @@ On a BOOX the line under the pen is drawn by the screen itself (`QuickInk.kt`), 
 lasting copy follows when the pen rests. That needs the app on the BOOX's list, which *Settings* offers to ask for;
 without it the app draws the line, a little later.
 
-Notes are kept on the device only (`Notes.kt`: a file for each chapter, points as parts of the page's width and height).
-Leaving the server or removing the app takes them away.
+Notes are kept on the device first (`Notes.kt`: a file for each chapter, points as parts of the page's width and height),
+so they can be written without a connection. They go to the server a few seconds after the pen rests, and from there to
+the person's other devices when the app is opened there. Where two devices wrote on the same page, the later one stays.
+A guest's notes stay on the device.
 
 ## Pictures
 

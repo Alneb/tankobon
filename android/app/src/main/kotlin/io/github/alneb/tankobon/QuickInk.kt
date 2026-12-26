@@ -16,10 +16,17 @@ class QuickInk private constructor(private val view: View, helper: Class<*>) {
   private val region = helper.getMethod("setScreenHandWritingRegionLimit", View::class.java, IntArray::class.java)
   private val one = maybe(helper, "setScreenHandWritingRegionMode", int)
   private val except = maybe(helper, "setScreenHandWritingRegionExclude", View::class.java, IntArray::class.java)
+  private val colour = maybe(helper, "setStrokeColor", int)
   private val brush = maybe(helper, "setBrushRawDrawingEnabled", Boolean::class.javaPrimitiveType!!)
   private val eraser = maybe(helper, "setEraserRawDrawingEnabled", Boolean::class.javaPrimitiveType!!, int)
-  private var on = false
+  /** Without these there is no line; the rest only makes it better. */
+  private val needed = setOf(state, post, width, style, region)
   private var broken = false
+  private var begun = false
+
+  /** The screen draws the pen's line now: the app needn't, and would only slow it. */
+  var on = false
+    private set
   private val show = Runnable { call(post, 1) }
 
   private fun maybe(from: Class<*>, name: String, vararg with: Class<*>): Method? = try {
@@ -33,26 +40,29 @@ class QuickInk private constructor(private val view: View, helper: Class<*>) {
     try {
       what.invoke(null, *with)
     } catch (_: ReflectiveOperationException) {
-      broken = true
+      broken = what in needed
     } catch (_: IllegalArgumentException) {
-      broken = true
+      broken = what in needed
     }
   }
 
-  /** From now on, inside this part of the view (left, top, right, bottom), a line `px` wide. */
-  fun start(area: IntArray, px: Float) {
+  /** From now on, inside this part of the view (left, top, right, bottom), a line `px` wide. Only
+   *  when something changed: it wipes what the app has not drawn yet. */
+  fun start(area: IntArray, px: Float, ink: Int) {
     call(style, 0)
     if (!on) call(state, START)
+    begun = true
     // The framework writes into the arrays it is given.
     call(region, view, area.clone())
     call(one, 0)
     // One outside the view takes away what was left out before.
     call(except, view, intArrayOf(-2, -2, -1, -1))
     call(width, px)
+    call(colour, ink)
     call(state, DRAW)
     call(brush, true)
     call(eraser, false, 5)
-    on = true
+    on = !broken
   }
 
   /** A picture let through now would hide the line being written. */
@@ -69,8 +79,12 @@ class QuickInk private constructor(private val view: View, helper: Class<*>) {
   /** The screen is the app's again. */
   fun stop() {
     view.removeCallbacks(show)
-    if (!on) return
+    if (!begun) return
+    begun = false
     on = false
+    // Also after a call that failed: the screen must not be left with half of it.
+    broken = false
+    call(style, 0)
     call(post, 1)
     call(state, PAUSE)
     call(state, QUIT)

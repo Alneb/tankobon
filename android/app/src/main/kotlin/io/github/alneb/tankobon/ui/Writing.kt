@@ -48,7 +48,7 @@ import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -110,14 +110,19 @@ class Desk(private val app: App, private val series: SeriesPage, private val cha
   var erasing by mutableStateOf(false)
 
   /** The line being drawn: its page and points. */
-  var line by mutableStateOf<Pair<Int, List<Int>>?>(null)
-    private set
+  private var lineOn: Int? = null
+  private val points = ArrayList<Int>()
+  private var drawn by mutableIntStateOf(0)
+
+  /** That line for the app to draw: nothing while a BOOX's screen draws it. */
+  fun line(page: Int): List<Int> = if (drawn >= 0 && page == lineOn && quick?.on != true) points else emptyList()
   private val before = ArrayDeque<Pair<Int, List<Stroke>>>()
   var undoes by mutableStateOf(false)
     private set
 
-  /** Where the pen can write, in the window, and how wide a page is there. */
+  /** Where the pen can write, in the window; where the page lies there, and how wide it is. */
   var area by mutableStateOf<Rect?>(null)
+  var corner by mutableStateOf(Offset.Zero)
   var pageWidth by mutableStateOf(0f)
 
   /** Goes up when the picture changed otherwise than by the pen's own line, which the BOOX must be told. */
@@ -143,6 +148,7 @@ class Desk(private val app: App, private val series: SeriesPage, private val cha
   private fun set(page: Int, strokes: List<Stroke>) {
     pages = if (strokes.isEmpty()) pages - page else pages + (page to strokes)
     app.scope.attempt(app) { app.notes.set(chapter.id, ChapterNotes(series.series.id, series.series.title, chapter.name), page, strokes) }
+    app.notesSoon()
   }
 
   fun remember(page: Int) {
@@ -153,21 +159,26 @@ class Desk(private val app: App, private val series: SeriesPage, private val cha
 
   fun draw(at: OnScreen, p: Offset) {
     val (x, y) = at.x(p) to at.y(p)
-    val old = line?.second.orEmpty()
     // Points on top of each other say nothing.
-    if (old.isNotEmpty() && kotlin.math.abs(old[old.size - 2] - x) + kotlin.math.abs(old.last() - y) < 8) return
-    line = at.page to old + listOf(x, y)
+    if (points.isNotEmpty() && kotlin.math.abs(points[points.size - 2] - x) + kotlin.math.abs(points.last() - y) < 8) return
+    lineOn = at.page
+    points += x
+    points += y
+    if (quick?.on != true) drawn++
   }
 
   fun finish() {
-    val (page, points) = line ?: return
+    val page = lineOn ?: return
+    val line = points.toIntArray()
+    cancel()
     remember(page)
-    set(page, pages[page].orEmpty() + Stroke(colour, width, points.toIntArray()))
-    line = null
+    set(page, pages[page].orEmpty() + Stroke(colour, width, line))
   }
 
   fun cancel() {
-    line = null
+    lineOn = null
+    points.clear()
+    drawn++
   }
 
   /** Whether something went. */
@@ -207,7 +218,7 @@ class Desk(private val app: App, private val series: SeriesPage, private val cha
 private val PointerInputChange.pen get() = type == PointerType.Stylus || type == PointerType.Eraser
 
 /** Written on: what the pen does here is taken before the page could be turned or moved by it. */
-fun Modifier.written(desk: Desk, where: () -> List<OnScreen>): Modifier = if (!desk.on) this else pointerInput(desk) {
+fun Modifier.written(desk: Desk, key: Any?, where: () -> List<OnScreen>): Modifier = if (!desk.on) this else pointerInput(desk, key) {
   val radius = 10.dp.toPx()
   var writer: PointerId? = null
   var page: OnScreen? = null
@@ -237,7 +248,13 @@ fun Modifier.written(desk: Desk, where: () -> List<OnScreen>): Modifier = if (!d
         }
         val c = e.changes.firstOrNull { it.id == writer }
         val on = page!!
-        if (c == null || (!c.pen && e.changes.count { it.pressed } >= 2)) {
+        if (c == null) {
+          // Its lift got lost: the line is as good as any.
+          if (erases) desk.changed++ else desk.finish()
+          writer = null
+          continue
+        }
+        if (!c.pen && e.changes.count { it.pressed } >= 2) {
           // Two fingers: the page is made larger, not written on.
           desk.cancel()
           writer = null
@@ -260,12 +277,12 @@ fun Modifier.written(desk: Desk, where: () -> List<OnScreen>): Modifier = if (!d
     }
   } finally {
     // The page went from under the pen: what is written so far stays.
-    desk.finish()
+    if (writer != null) desk.finish()
   }
 }
 
-/** A hand is on the screen for so long before and after the pen. */
-private const val PALM_MS = 500
+/** For so long after the pen was near, a touch is the hand that writes. */
+private const val PALM_MS = 1_000
 
 private fun DrawScope.line(points: List<Int>, colour: Int, width: Int, on: OnScreen) {
   fun at(i: Int) = Offset(on.at.x + points[i] * on.size.width / WHOLE, on.at.y + points[i + 1] * on.size.height / WHOLE)
@@ -293,7 +310,7 @@ fun Ink(desk: Desk, on: List<Int>, modifier: Modifier, where: DrawScope.() -> Li
     for (s in where()) {
       clipRect(s.at.x, s.at.y, s.at.x + s.size.width, s.at.y + s.size.height) {
         desk.pages[s.page]?.forEach { line(it.points.asList(), it.colour, it.width, s) }
-        desk.line?.takeIf { it.first == s.page }?.let { (_, points) -> line(points, desk.colour, desk.width, s) }
+        desk.line(s.page).takeIf { it.isNotEmpty() }?.let { line(it, desk.colour, desk.width, s) }
       }
     }
   }
@@ -306,12 +323,14 @@ fun QuickLine(desk: Desk) {
   LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { quick.stop() }
   LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { desk.changed++ }
   DisposableEffect(quick) { onDispose { quick.stop() } }
-  LaunchedEffect(desk.on, desk.erasing, desk.moving, desk.area, desk.width, desk.pageWidth, desk.changed) {
+  // Not under the notification shade or a dialog.
+  val front = LocalWindowInfo.current.isWindowFocused
+  LaunchedEffect(desk.on, desk.erasing, desk.moving, desk.area, desk.corner, desk.width, desk.colour, desk.pageWidth, desk.changed, front) {
     quick.stop()
     val a = desk.area
-    if (!desk.on || desk.erasing || desk.moving || a == null || a.isEmpty) return@LaunchedEffect
+    if (!front || !desk.on || desk.erasing || desk.moving || a == null || a.isEmpty) return@LaunchedEffect
     delay(DRAWN_MS)
-    quick.start(intArrayOf(a.left.toInt(), a.top.toInt(), a.right.toInt(), a.bottom.toInt()), (desk.width * desk.pageWidth / WHOLE).coerceAtLeast(1f))
+    quick.start(intArrayOf(a.left.toInt(), a.top.toInt(), a.right.toInt(), a.bottom.toInt()), (desk.width * desk.pageWidth / WHOLE).coerceAtLeast(1f), desk.colour)
   }
 }
 
@@ -352,7 +371,7 @@ private fun Dot(says: String, size: Int, colour: Color, on: Boolean, pick: () ->
 fun NotesScreen(nav: Nav) {
   val app = app
   val all by app.notes.all.collectAsStateWithLifecycle()
-  val some = remember(all) { all.entries.sortedByDescending { it.value.at } }
+  val some = remember(all) { all.entries.filter { it.value.pages.isNotEmpty() }.sortedByDescending { it.value.at } }
   Column(Modifier.fillMaxSize()) {
     Bar("Notes", nav::back)
     if (some.isEmpty()) return Empty("Nothing written yet. In the reader, tap the middle of a page, then the pen.")

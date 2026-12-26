@@ -33,6 +33,8 @@ class MainActivity : ComponentActivity() {
       repeatOnLifecycle(Lifecycle.State.STARTED) {
         app.updates.look()
         app.reading.send()
+        app.loaded.await()
+        app.notes.sync()
       }
     }
     setContent { Look(app.prefs.theme) { Shell(toUpdates) } }

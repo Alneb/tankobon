@@ -28,7 +28,9 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
@@ -38,7 +40,7 @@ class App : Application(), SingletonImageLoader.Factory {
   val net by lazy { Net(this, prefs) }
   val reading by lazy { Reading(this, net, prefs) }
   val offline by lazy { Offline(this, net, prefs) }
-  val notes by lazy { Notes(this) }
+  val notes by lazy { Notes(this, net, prefs) }
   val updates by lazy { AppUpdate(this) }
 
   /** Work that outlives a screen: the last place read, a chapter wanted. */
@@ -71,6 +73,18 @@ class App : Application(), SingletonImageLoader.Factory {
   fun mayNotify() = android.os.Build.VERSION.SDK_INT < 33 ||
     checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
+  private var syncs: Job? = null
+
+  /** Notes go to the server once the pen rests, not at each stroke. */
+  fun notesSoon() {
+    syncs?.cancel()
+    syncs = scope.launch {
+      delay(4_000)
+      // Not stopped half-way by the next stroke.
+      scope.launch { notes.sync() }
+    }
+  }
+
   /** Every six hours, whether there are new chapters; not at all when the person does not want to know. */
   fun lookForChapters() {
     val works = WorkManager.getInstance(this)
@@ -86,6 +100,7 @@ class App : Application(), SingletonImageLoader.Factory {
 
   /** Leaves the server: everything of it goes. */
   suspend fun leave() {
+    notes.sync()
     offline.dropAll()
     reading.forget()
     notes.forget()
@@ -125,6 +140,8 @@ class NewChapters(context: Context, with: WorkerParameters) : CoroutineWorker(co
     val app = applicationContext as App
     if (app.prefs.server == null) return Result.success()
     app.reading.send()
+    app.loaded.await()
+    app.notes.sync()
     val all = try {
       app.net.get<Events>("/api/updates?limit=100").chapters
     } catch (_: IOException) {

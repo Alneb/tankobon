@@ -26,6 +26,7 @@ import io.github.alneb.tankobon.Eink
 import io.github.alneb.tankobon.ReaderPrefs
 import io.github.alneb.tankobon.pageWidth
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 sealed interface PageState {
@@ -49,6 +50,7 @@ class PageStore(
     private set
   var noted: (Int) -> Boolean = { false }
 
+  private val coming = HashMap<Int, Job>()
   private val loader = SingletonImageLoader.get(context)
 
   private fun request(chapter: Long, n: Int): ImageRequest {
@@ -65,7 +67,7 @@ class PageStore(
   fun want(n: Int) {
     if (n !in 0 until count || n in pages) return
     pages[n] = PageState.Coming
-    scope.launch {
+    coming[n] = scope.launch {
       pages[n] = when (val r = loader.execute(request(chapter, n))) {
         is SuccessResult -> {
           val image = r.image.toBitmap().asImageBitmap()
@@ -84,6 +86,8 @@ class PageStore(
   }
 
   fun again(n: Int) {
+    // One still on its way may be the page as it was asked for before.
+    coming.remove(n)?.cancel()
     pages.remove(n)
     want(n)
   }

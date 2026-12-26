@@ -540,10 +540,15 @@ private fun LeafView(store: PageStore, desk: Desk, leaf: Leaf, current: Boolean,
   fun where() = zoom.rect.let { (from, all) -> onScreen(leaf, shapes, from, all, rtl) }
   var place by remember { mutableStateOf<Rect?>(null) }
   if (current && desk.on) {
+    // The page gone from the screen, or another in its place: a BOOX must stop drawing until that is there.
+    DisposableEffect(leaf, images) { onDispose { desk.area = null } }
     LaunchedEffect(leaf, images) {
+      // The new page often lies just where the old one did.
+      desk.changed++
       snapshotFlow { place to where() }.collect { (box, pages) ->
         val all = pages.map { Rect(it.at, it.size) }
         desk.pageWidth = pages[0].size.width
+        desk.corner = pages[0].at
         desk.area = box?.let { b ->
           Rect(all.minOf { it.left }, all.minOf { it.top }, all.maxOf { it.right }, all.maxOf { it.bottom }).translate(b.topLeft).intersect(b)
         }
@@ -552,7 +557,7 @@ private fun LeafView(store: PageStore, desk: Desk, leaf: Leaf, current: Boolean,
   }
   // Under its bar while it is written on.
   val room = Modifier.fillMaxSize().padding(top = if (desk.on) DESK_BAR else 0.dp)
-  Canvas(room.written(desk, ::where).onGloballyPositioned { place = it.boundsInRoot() }.semantics { contentDescription = "Page " + leaf.pages.joinToString(" and ") { "${it + 1}" } }) {
+  Canvas(room.written(desk, leaf to shapes, ::where).onGloballyPositioned { place = it.boundsInRoot() }.semantics { contentDescription = "Page " + leaf.pages.joinToString(" and ") { "${it + 1}" } }) {
     zoom.lay(size, shape, prefs.fit == "width")
     val (from, all) = zoom.rect
     if (half != null) {
@@ -657,7 +662,7 @@ private fun Strip(
           when (val p = store.pages[n]) {
             is PageState.Ready -> {
               var size by remember { mutableStateOf(Size.Zero) }
-              Canvas(Modifier.fillMaxSize().onSizeChanged { size = it.toSize() }.written(desk) { listOf(OnScreen(n, Offset.Zero, size)) }.semantics { contentDescription = "Page ${n + 1}" }) {
+              Canvas(Modifier.fillMaxSize().onSizeChanged { size = it.toSize() }.written(desk, n) { listOf(OnScreen(n, Offset.Zero, size)) }.semantics { contentDescription = "Page ${n + 1}" }) {
               piece(p.image, IntOffset.Zero, IntSize(p.image.width, p.image.height), Offset.Zero, Size(this.size.width, kotlin.math.ceil(this.size.height)), filter)
               }
               Ink(desk, listOf(n), Modifier.fillMaxSize()) { listOf(OnScreen(n, Offset.Zero, this.size)) }

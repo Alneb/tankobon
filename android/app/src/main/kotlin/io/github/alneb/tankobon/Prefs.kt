@@ -149,5 +149,10 @@ class Prefs(context: Context) {
     get() = kept.getLong("told", 0)
     set(v) = kept.edit { putLong("told", v) }
 
+  /** The last change to notes on the server this device knows of. */
+  var notesSeen: Long
+    get() = kept.getLong("notes", 0)
+    set(v) = kept.edit { putLong("notes", v) }
+
   private inline fun <reified T> parse(text: String?): T? = text?.let { runCatching { json.decodeFromString<T>(it) }.getOrNull() }
 }

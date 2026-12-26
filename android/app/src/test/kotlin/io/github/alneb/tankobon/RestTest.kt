@@ -155,6 +155,19 @@ class RestTest {
     assertEquals(listOf(1000, 1000, 9000, 1000), back.pages[3]!![0].points.toList())
   }
 
+  @Test fun `the later writing on a page stays`() {
+    val line = Stroke(0, 100, intArrayOf(1, 1))
+    val mine = ChapterNotes(1, "A", "B").wrote(3, listOf(line), 5_000)
+    assertEquals(setOf(3), mine.unsent)
+    fun other(at: Long, strokes: List<Stroke>) = SentNotes(1, 9, 3, at, strokes, "B", 1, "A")
+    assertEquals(mine, mine.with(other(4_000, emptyList())))
+    val wiped = mine.with(other(6_000, emptyList()))
+    assertEquals(emptyMap<Int, List<Stroke>>() to emptySet<Int>(), wiped.pages to wiped.unsent)
+    // This device's clock is behind: what is written after still counts as later.
+    assertEquals(6_001L, wiped.wrote(3, listOf(line), 5_500).stamps[3])
+    assertEquals("A", (null as ChapterNotes?).with(other(1, listOf(line))).title)
+  }
+
   @Test fun `a note lies on the whole page, also where half of it is seen`() {
     val at = Offset(10f, 0f)
     val two = onScreen(Leaf(listOf(4, 5)), listOf(0.5f, 0.5f), at, Size(100f, 100f), rtl = true)

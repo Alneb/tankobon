@@ -141,6 +141,8 @@ class SendWorker(context: Context, with: WorkerParameters) : CoroutineWorker(con
   override suspend fun doWork(): Result {
     val app = applicationContext as App
     app.reading.send()
+    app.loaded.await()
+    app.notes.sync()
     return if (app.reading.places.value.isEmpty() || app.prefs.guest || app.net.signedOut.value) Result.success() else Result.retry()
   }
 }

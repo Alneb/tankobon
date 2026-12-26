@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The app used as a person would, on an emulator, against a real server: each step looks for what should be on the
 screen, and leaves a picture. Usage: walk.py <server address> <folder for the pictures> [eink]"""
-import pathlib, re, subprocess, sys, time
+import json, pathlib, re, subprocess, sys, time, urllib.request
 import xml.etree.ElementTree as ET
 
 SERVER, SHOTS = sys.argv[1], pathlib.Path(sys.argv[2])
@@ -192,6 +192,17 @@ picture("notes")
 tap("^Page \\d")
 see("^Notes on page")
 picture("note")
+# They reach the server.
+
+host = SERVER.replace("10.0.2.2", "localhost")
+host = host if host.startswith("http") else "http://" + host
+for _ in range(20):
+    pages = json.load(urllib.request.urlopen(f"{host}/api/notes"))["pages"]
+    if pages and len(pages[0]["strokes"]) == 2:
+        break
+    time.sleep(1)
+else:
+    sys.exit(f"the server has {pages}")
 back()
 back()
 
