@@ -83,7 +83,7 @@ pub async fn set_repos(State(st): State<AppState>, Json(r): Json<Repos>) -> ApiR
 }
 
 /// GET a URL into memory, refusing more than `max` bytes.
-fn fetch(url: &str, max: u64) -> Result<Vec<u8>, String> {
+pub(crate) fn fetch(url: &str, max: u64) -> Result<Vec<u8>, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(60)))
         .user_agent(concat!("tankobon/", env!("CARGO_PKG_VERSION")))

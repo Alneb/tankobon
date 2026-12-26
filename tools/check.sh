@@ -26,8 +26,9 @@ finish() {
 
 part web-check npm --prefix web run check
 part web-build npm --prefix web run build
+part web-test sh -c "node --test web/tests/*.test.js"
 part fmt cargo fmt --all --check
-finish web-check web-build fmt
+finish web-check web-build web-test fmt
 [ "$failed" = 0 ] || { echo "GATES FAILED"; exit 1; }
 part clippy cargo clippy --workspace --all-targets --jobs 8 --target-dir target/clippy -- -D warnings
 part test cargo test --workspace --jobs 8

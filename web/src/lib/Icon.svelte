@@ -43,6 +43,8 @@
     filter: "M3 5h18l-7 8v6l-4 2v-8z",
     tag: "M3 12V3h9l9 9-9 9zM7.5 7.5h.01",
     migrate: "M4 8h14m-4-4 4 4-4 4M20 16H6m4-4-4 4 4 4",
+    scissors: "M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12",
+    folder: "M3 6h6l2 2h10v11H3z",
     shuffle: "M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5",
   };
 </script>

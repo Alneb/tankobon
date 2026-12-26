@@ -1,6 +1,7 @@
 //! Server-sent events for the web UI (`GET /api/events`): one stream for everything that changes on its own.
 //! - `queue`: the download list changed (fetch it again); `progress`: pages of downloading chapters arrived.
 //! - `update`: a library update's progress; `update-done`: it ended (its report is at `/api/library/update`).
+//! - `prepare`: the running Prepare job's progress; `prepare-jobs`: its queue changed (fetch it again).
 //!
 //! A client that falls behind gets `queue` and `update`, and fetches both again.
 

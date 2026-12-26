@@ -1,10 +1,12 @@
 //! tankobon: the server and the command line.
 //!
-//!   tankobon serve [--listen ADDR] [--data DIR] [--library DIR]
+//!   tankobon serve [--listen ADDR] [--data DIR] [--library DIR] [--raw DIR]
 //!   tankobon import FILE.tachibk [--data DIR] [--dry-run]
 //!
 //! `--data` (or `TANKOBON_DATA`) holds the index (`tankobon.db`) and the decode cache; `--library` (or
 //! `TANKOBON_LIBRARY`, default `<data>/library`) is the folder of series tankobon owns.
+//! `--raw` (or `TANKOBON_RAW`) is a folder of volumes as they were obtained, for Prepare (docs/PREPARE.md); it is only
+//! read.
 //!
 //! Online sources need the extension sidecar: `--bridge` (or `TANKOBON_BRIDGE`) is the folder holding
 //! `tankobon-bridge.jar` and its `lib/`, `--java` (or `TANKOBON_JAVA`, default `java`) the Java to run it with (25 for the
@@ -20,7 +22,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use tankobon_server::auth::{Auth, Cidr, Proxy};
 
-const USAGE: &str = "usage: tankobon serve [--listen ADDR] [--data DIR] [--library DIR] [--bridge DIR] [--java PATH] [--flaresolverr URL]\n                      [--auth none|proxy] [--trusted-proxy CIDR]... [--full-group NAME]... [--read-group NAME]...\n       tankobon import FILE.tachibk [--data DIR] [--dry-run]";
+const USAGE: &str = "usage: tankobon serve [--listen ADDR] [--data DIR] [--library DIR] [--raw DIR]\n                      [--bridge DIR] [--java PATH] [--flaresolverr URL]\n                      [--auth none|proxy] [--trusted-proxy CIDR]... [--full-group NAME]... [--read-group NAME]...\n       tankobon import FILE.tachibk [--data DIR] [--dry-run]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -110,6 +112,7 @@ fn serve(args: &[String]) -> Result<(), String> {
     let mut listen = "127.0.0.1:4567".to_string();
     let mut data = std::env::var_os("TANKOBON_DATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
     let mut library = std::env::var_os("TANKOBON_LIBRARY").map(PathBuf::from);
+    let mut raw = std::env::var_os("TANKOBON_RAW").filter(|v| !v.is_empty()).map(PathBuf::from);
     let mut bridge = std::env::var_os("TANKOBON_BRIDGE").map(PathBuf::from);
     let mut java = std::env::var_os("TANKOBON_JAVA").map_or_else(|| PathBuf::from("java"), PathBuf::from);
     let mut flaresolverr = std::env::var("TANKOBON_FLARESOLVERR").ok().filter(|s| !s.is_empty());
@@ -121,6 +124,7 @@ fn serve(args: &[String]) -> Result<(), String> {
             "--listen" => listen = value()?,
             "--data" => data = PathBuf::from(value()?),
             "--library" => library = Some(PathBuf::from(value()?)),
+            "--raw" => raw = Some(PathBuf::from(value()?)),
             "--bridge" => bridge = Some(PathBuf::from(value()?)),
             "--java" => java = PathBuf::from(value()?),
             "--flaresolverr" => flaresolverr = Some(value()?),
@@ -143,6 +147,9 @@ fn serve(args: &[String]) -> Result<(), String> {
     let store = tankobon_store::Store::open(&data.join("tankobon.db")).map_err(|e| e.to_string())?;
     let library = library.unwrap_or_else(|| data.join("library"));
     std::fs::create_dir_all(&library).map_err(|e| format!("{}: {e}", library.display()))?;
+    if let Some(r) = raw.as_ref().filter(|r| !r.is_dir()) {
+        return Err(format!("--raw {}: no such folder", r.display()));
+    }
     let bridge_data = data.join("bridge");
     let cfg = match bridge {
         Some(dir) if dir.join("tankobon-bridge.jar").is_file() => {
@@ -172,6 +179,7 @@ fn serve(args: &[String]) -> Result<(), String> {
     let state = tankobon_server::AppState::new(store, library, data.join("cache").join("pages"))
         .with_bridge(cfg, bridge_data, data.join("cache").join("repos"))
         .with_default_repos(default_repos)
+        .with_raw(raw, data.join("cache").join("prepare"))
         .with_auth(auth);
 
     let rt = tokio::runtime::Builder::new_multi_thread()
@@ -188,6 +196,7 @@ fn serve(args: &[String]) -> Result<(), String> {
         tankobon_server::downloads::start(state.clone());
         tankobon_server::updates::start(state.clone());
         tankobon_server::cleanup::start(state.clone());
+        tankobon_server::prepare::start(state.clone());
         let listener = tokio::net::TcpListener::bind(&listen).await.map_err(|e| format!("{listen}: {e}"))?;
         eprintln!("tankobon {} listening on http://{listen}", env!("CARGO_PKG_VERSION"));
         // The peer's address is what `--trusted-proxy` checks.

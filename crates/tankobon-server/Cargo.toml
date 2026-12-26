@@ -13,6 +13,7 @@ tankobon-core.workspace = true
 tankobon-store.workspace = true
 tankobon-files.workspace = true
 tankobon-bridge.workspace = true
+tankobon-prepare.workspace = true
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 serde.workspace = true
 serde_json.workspace = true
@@ -28,6 +29,7 @@ async-graphql = { version = "7", default-features = false }
 [dev-dependencies]
 tempfile.workspace = true
 zip = { version = "2", default-features = false, features = ["deflate"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 

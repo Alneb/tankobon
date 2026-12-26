@@ -15,6 +15,8 @@
   import Downloads from "./views/Downloads.svelte";
   import UpdateSettings from "./views/UpdateSettings.svelte";
   import Shares from "./views/Shares.svelte";
+  import Prepare from "./views/Prepare.svelte";
+  import PrepareReview from "./views/PrepareReview.svelte";
   import Guest from "./views/Guest.svelte";
   import { incognito } from "./lib/api.js";
   import { guest, viewer } from "./lib/base.js";
@@ -39,7 +41,7 @@
   const badge = (name) => (name === "updates" && updates.unseen > 0 ? (updates.unseen > 99 ? "99+" : String(updates.unseen)) : "");
   // A series page belongs to the Library place.
   const place = $derived(
-    r.name === "series" ? "library" : r.name === "categories" || r.name === "downloads" || r.name === "update-settings" || r.name === "shares" ? "more" : r.name === "source" || r.name === "remote" || r.name === "global" ? "browse" : r.name,
+    r.name === "series" ? "library" : r.name === "categories" || r.name === "downloads" || r.name === "update-settings" || r.name === "shares" || r.name.startsWith("prepare") ? "more" : r.name === "source" || r.name === "remote" || r.name === "global" ? "browse" : r.name,
   );
 </script>
 
@@ -93,6 +95,10 @@
         <UpdateSettings />
       {:else if r.name === "shares"}
         <Shares />
+      {:else if r.name === "prepare"}
+        {#key r.query.get("path")}<Prepare path={r.query.get("path") ?? ""} />{/key}
+      {:else if r.name === "prepare-review"}
+        {#key r.query.get("path")}<PrepareReview path={r.query.get("path") ?? ""} />{/key}
       {:else}
         <div class="empty"><h2>Nothing here</h2><p><a href="/library">Back to the library</a></p></div>
       {/if}

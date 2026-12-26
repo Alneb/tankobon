@@ -2,9 +2,9 @@
 
 A self-hosted manga server, written in Rust, with a web reader of its own.
 
-> **Status: early.** Nothing here is usable yet; the plan is being built step by step.
+> **Status: early.** Everything below works, but it has not been used for long yet, and there is no container image.
 
-What it is meant to be:
+What it is:
 
 - **Light.** One process and one SQLite file. A few megabytes of memory at rest, not a Java heap. Sources that
   only exist as Tachiyomi extensions run in a small helper that starts when needed and stops when idle.
@@ -14,7 +14,7 @@ What it is meant to be:
   right to left, left to right, vertical and webtoon reading.
 - **Speaks Suwayomi's API**, so clients made for Suwayomi keep working.
 - **Prepares raw volumes**: turns a folder of scanned volumes into per-chapter CBZs with JPEG XL pages, chapter
-  titles and boundaries reviewed before anything is written.
+  titles and boundaries reviewed before anything is written ([docs/PREPARE.md](docs/PREPARE.md)).
 - **JPEG XL and AVIF pages** everywhere: sent as they are to clients that read them, decoded on the server for the rest.
 
 ## Building

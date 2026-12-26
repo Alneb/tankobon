@@ -47,6 +47,11 @@
     <span class="ltext">Library updates<span class="lsub">How often, which series, downloading new chapters</span></span>
     <Icon name="next" />
   </a>
+  <a href="/more/prepare">
+    <Icon name="scissors" />
+    <span class="ltext">Prepare<span class="lsub">Raw volumes, cut into chapters for the library</span></span>
+    <Icon name="next" />
+  </a>
   <a href="/more/shares">
     <Icon name="share" />
     <span class="ltext">Shared links<span class="lsub">Series opened to guests, without an account</span></span>

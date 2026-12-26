@@ -22,10 +22,10 @@ mod pages;
 mod scan;
 mod zipout;
 
-pub use decode::{DecodeCache, crop_borders, jxl_to_jpeg, thumbnail};
+pub use decode::{DecodeCache, crop_borders, for_reading, greys, jxl_to_jpeg, thumbnail, to_jpeg, to_png};
 pub use download::{
-    chapter_file_name, dotted, free_bytes, hash_of_file_name, pick_series_dir, safe_name, short_hash, write_atomic, write_cbz,
-    write_series_json,
+    belongs_to_a_source, chapter_file_name, dotted, free_bytes, hash_of_file_name, pick_series_dir, safe_name, short_hash, write_atomic,
+    write_cbz, write_series_json,
 };
 pub use pages::{Page, PageKind, list_pages, read_page};
 pub use scan::{ScannedChapter, ScannedSeries, SeriesMeta, scan_library, scan_series};

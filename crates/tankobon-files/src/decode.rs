@@ -64,20 +64,7 @@ pub fn thumbnail(kind: PageKind, bytes: &[u8], width: u32) -> Result<Option<Vec<
 /// A page with its plain margins cut off (Mihon's "crop borders"), as a JPEG no wider than `max_width`. `None` when
 /// there is nothing worth cutting (under 2% a side) or the page is a format not decoded here: send it as it is.
 pub fn crop_borders(kind: PageKind, bytes: &[u8], max_width: Option<u32>) -> Result<Option<Vec<u8>>, FilesError> {
-    let img = match kind {
-        PageKind::Jxl => decode_checked(jxl_oxide::integration::JxlDecoder::new(Cursor::new(bytes)).map_err(|e| err(&e))?)?,
-        PageKind::Jpeg | PageKind::Png | PageKind::Webp => {
-            let format = match kind {
-                PageKind::Jpeg => image::ImageFormat::Jpeg,
-                PageKind::Png => image::ImageFormat::Png,
-                _ => image::ImageFormat::WebP,
-            };
-            let (w, h) = image::ImageReader::with_format(Cursor::new(bytes), format).into_dimensions().map_err(|e| err(&e))?;
-            check_size(w, h)?;
-            image::load_from_memory_with_format(bytes, format).map_err(|e| err(&e))?
-        }
-        PageKind::Gif | PageKind::Avif => return Ok(None),
-    };
+    let Some(img) = decode(kind, bytes)? else { return Ok(None) };
     let Some((x, y, w, h)) = content_box(&img.to_luma8()) else { return Ok(None) };
     let img = img.crop_imm(x, y, w, h);
     let img = match max_width {
@@ -88,6 +75,56 @@ pub fn crop_borders(kind: PageKind, bytes: &[u8], max_width: Option<u32>) -> Res
         _ => img,
     };
     Ok(Some(jpeg(img, JPEG_QUALITY)?))
+}
+
+/// A page as pixels; `None` for the formats not decoded here (AVIF, GIF).
+fn decode(kind: PageKind, bytes: &[u8]) -> Result<Option<DynamicImage>, FilesError> {
+    let format = match kind {
+        PageKind::Jxl => {
+            return Ok(Some(decode_checked(jxl_oxide::integration::JxlDecoder::new(Cursor::new(bytes)).map_err(|e| err(&e))?)?));
+        }
+        PageKind::Jpeg => image::ImageFormat::Jpeg,
+        PageKind::Png => image::ImageFormat::Png,
+        PageKind::Webp => image::ImageFormat::WebP,
+        PageKind::Gif | PageKind::Avif => return Ok(None),
+    };
+    let (w, h) = image::ImageReader::with_format(Cursor::new(bytes), format).into_dimensions().map_err(|e| err(&e))?;
+    check_size(w, h)?;
+    Ok(Some(image::load_from_memory_with_format(bytes, format).map_err(|e| err(&e))?))
+}
+
+fn png(img: &DynamicImage) -> Result<Vec<u8>, FilesError> {
+    let mut out = Vec::new();
+    img.write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png).map_err(|e| err(&e))?;
+    Ok(out)
+}
+
+/// A page as a PNG with every pixel kept, for tools that cannot read its own format.
+pub fn to_png(kind: PageKind, bytes: &[u8]) -> Result<Option<Vec<u8>>, FilesError> {
+    decode(kind, bytes)?.map(|img| png(&img)).transpose()
+}
+
+/// A page as a JPEG at its own size: a cover.
+pub fn to_jpeg(kind: PageKind, bytes: &[u8]) -> Result<Option<Vec<u8>>, FilesError> {
+    if kind == PageKind::Jpeg {
+        return Ok(Some(bytes.to_vec()));
+    }
+    decode(kind, bytes)?.map(|img| jpeg(img, JPEG_QUALITY)).transpose()
+}
+
+/// A page shrunk to `w` × `h` greys, for telling a blank page from a full one.
+pub fn greys(kind: PageKind, bytes: &[u8], w: u32, h: u32) -> Result<Option<Vec<u8>>, FilesError> {
+    Ok(decode(kind, bytes)?.map(|img| img.thumbnail_exact(w, h).into_luma8().into_raw()))
+}
+
+/// A page made easy to read for a text recogniser: grey, large, more contrast. A PNG.
+pub fn for_reading(kind: PageKind, bytes: &[u8]) -> Result<Option<Vec<u8>>, FilesError> {
+    let Some(img) = decode(kind, bytes)? else { return Ok(None) };
+    let grey = DynamicImage::ImageLuma8(img.into_luma8());
+    let w = (grey.width() * 2).min(2200);
+    let h = (u64::from(grey.height()) * u64::from(w) / u64::from(grey.width().max(1))).max(1);
+    let big = grey.resize_exact(w, u32::try_from(h).unwrap_or(u32::MAX), image::imageops::FilterType::CatmullRom);
+    png(&big.adjust_contrast(25.0)).map(Some)
 }
 
 /// The box holding the page's content: rows and columns are trimmed from each edge while they stay the colour of

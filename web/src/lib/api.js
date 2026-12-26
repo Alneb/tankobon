@@ -148,6 +148,17 @@ export const api = {
   bookmark: (id, on) => (ownReading() ? Promise.resolve(null) : send(`/api/chapters/${id}/bookmark`, "PUT", { on })),
 
   // Guest links (docs/API.md): the owner's side.
+  prepare: () => call("/api/prepare"),
+  /** @param {string} path */
+  prepareFolder: (path) => call(`/api/prepare/folder?path=${encodeURIComponent(path)}`),
+  /** @param {"scan"|"plan"|"titles"|"titles/read"|"analysis"|"contents"|"jobs"} what @param {object} body */
+  prepareAsk: (what, body) => send(`/api/prepare/${what}`, "POST", body),
+  /** @param {number} id @param {"pause"|"resume"|"restart"} what */
+  prepareJob: (id, what) => call(`/api/prepare/jobs/${id}/${what}`, { method: "POST" }),
+  /** @param {number} id */
+  deletePrepareJob: (id) => call(`/api/prepare/jobs/${id}`, { method: "DELETE" }),
+  /** @param {number} id @param {"log"|"options"} what */
+  prepareJobInfo: (id, what) => call(`/api/prepare/jobs/${id}/${what}`),
   /** @param {number} [series] */
   shares: (series) => call(`/api/shares${series == null ? "" : `?series=${series}`}`),
   /** @param {number} series @param {{ password?: string, download: boolean, expires_in: number|null }} opts */

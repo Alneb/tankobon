@@ -13,6 +13,7 @@ mod import;
 mod library;
 mod listing;
 mod migrate;
+mod prepare;
 mod remote;
 mod shares;
 mod updates;
@@ -24,6 +25,7 @@ pub use import::{ImportChapter, ImportReport, ImportSeries};
 pub use library::{ChapterEvent, ChapterFile, ChapterRow, CoverSource, LOCAL, LibraryItem, Progress, SeriesDetail, SyncReport};
 pub use listing::{ChapterWant, ListedChapter, SeriesRow, SeriesWant};
 pub use migrate::{MigrateOptions, Migrated};
+pub use prepare::{PrepareJob, PrepareState};
 pub use remote::{RemoteChapterIn, RemoteChapterRef, RemoteSeriesIn, RemoteSeriesRef, RemoteSync};
 use rusqlite::Connection;
 pub use shares::{NewShare, Share, SharePatch};
@@ -167,6 +169,23 @@ const MIGRATIONS: &[&str] = &[
         last_visit INTEGER
     ) STRICT;
     CREATE INDEX shares_series ON shares(series_id);",
+    // 11: Prepare (docs/PREPARE.md): its queue, and the chapter titles it has learnt.
+    "CREATE TABLE prepare_jobs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        path TEXT NOT NULL,
+        series TEXT NOT NULL,
+        options TEXT NOT NULL,
+        state TEXT NOT NULL DEFAULT 'queued' CHECK (state IN ('queued', 'running', 'paused', 'done', 'failed')),
+        again INTEGER NOT NULL DEFAULT 0,
+        result TEXT,
+        created_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE chapter_titles (
+        series TEXT NOT NULL,
+        num TEXT NOT NULL,
+        title TEXT NOT NULL,
+        PRIMARY KEY (series, num)
+    ) STRICT;",
 ];
 
 pub struct Store {

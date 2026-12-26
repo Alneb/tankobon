@@ -1,0 +1,26 @@
+[package]
+name = "tankobon-prepare"
+description = "Turns raw volumes into one JPEG XL CBZ per chapter: finding chapters, converting pages, looking up titles."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+rust-version.workspace = true
+
+[dependencies]
+tankobon-core.workspace = true
+tankobon-files.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+regex.workspace = true
+thiserror.workspace = true
+walkdir = "2"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[lints]
+workspace = true

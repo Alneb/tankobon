@@ -124,6 +124,28 @@ An expired, removed or unknown link answers 404 everywhere. Passwords are kept a
 is an HMAC (key in `<data>/share-unlock.key`) over the token, the password hash and the time. A guest's reading stays
 in their browser.
 
+## Prepare
+
+For the owner only (PREPARE.md). `path` is under the raw folder. 503 without `--raw`.
+
+| Request | Answer |
+|---|---|
+| `GET /api/prepare` | `{ready, tools, cpus, jobs}`; a running job has `percent` and `phase`, a finished one `outcome` |
+| `GET /api/prepare/folder?path=` | `{folders, archives, pages}` |
+| `POST /api/prepare/scan` | `{path, options}` → `{scan, titles, there}`: volumes and chapters, known titles, chapters already in the library |
+| `POST /api/prepare/plan` | `{path, options}` → what each kind of page gets |
+| `POST /api/prepare/titles` | `{series, keys, every}` → `{found, titles}` from the web; `every` asks all sources |
+| `POST /api/prepare/titles/read` | `{text}` → titles in a pasted list or page |
+| `POST /api/prepare/analysis` | `{path, refresh}` → `{pending}` or `{analysis}`: suggested starts of a volume. Ask again until it is there |
+| `POST /api/prepare/contents` | `{path, id, signs}` → the contents page read |
+| `GET /api/prepare/page?path=&id=&w=` | a page, no wider than `w` |
+| `POST /api/prepare/jobs` | `{path, options}` → 201 `{id}` |
+| `POST /api/prepare/jobs/{id}/pause`, `resume`, `restart` | 204, or 409 when it is in no state for that |
+| `DELETE /api/prepare/jobs/{id}` | 204; finished chapters stay |
+| `GET /api/prepare/jobs/{id}/log`, `/options` | the end of its log; what it was asked |
+
+Events: `prepare` (progress), `prepare-jobs` (the queue changed).
+
 ## Suwayomi's API
 
 For apps made for Suwayomi (`crates/tankobon-server/src/suwayomi.rs`). It covers what the clients tried so far ask for, not the

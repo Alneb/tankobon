@@ -62,6 +62,11 @@ fn owner(dir: &Path) -> Option<(String, String)> {
     Some((meta.source?, meta.url?))
 }
 
+/// Whether a folder holds a series downloaded from a source (its files are the downloader's).
+pub fn belongs_to_a_source(dir: &Path) -> bool {
+    owner(dir).is_some()
+}
+
 /// A folder in the library for a series from source `source`: its title, or (when a folder of that name belongs to
 /// something else, such as a series from the library folder) the title with the source's name, then with a hash.
 pub fn pick_series_dir(root: &Path, title: &str, source: i64, url: &str, source_name: &str) -> String {

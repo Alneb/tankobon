@@ -13,7 +13,7 @@ not exist yet.
 | `tankobon-sources` *planned* | the `Source` trait; the local and MangaDex sources |
 | `tankobon-bridge` + `bridge/` *planned* | the on-demand JVM helper that runs Tachiyomi extensions |
 | `tankobon-jobs` *planned* | downloads, library updates, auto-download |
-| `tankobon-prepare` *planned* | raw volumes → per-chapter JPEG XL CBZs |
+| `tankobon-prepare` | raw volumes → per-chapter JPEG XL CBZs (PREPARE.md); knows neither the database nor the network |
 | `tankobon-gql` *planned* | Suwayomi-compatible GraphQL |
 | `tankobon-auth` *planned* | sign-in: password, OIDC, trusted proxy, device tokens |
 

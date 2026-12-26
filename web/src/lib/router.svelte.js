@@ -18,6 +18,8 @@ const ROUTES = [
   ["downloads", /^\/more\/downloads\/?$/, []],
   ["update-settings", /^\/more\/updates\/?$/, []],
   ["shares", /^\/more\/shares\/?$/, []],
+  ["prepare", /^\/more\/prepare\/?$/, []],
+  ["prepare-review", /^\/more\/prepare\/review\/?$/, []],
   ["series", /^\/series\/(\d+)\/?$/, ["id"]],
   ["read", /^\/read\/(\d+)\/?$/, ["chapter"]],
 ];

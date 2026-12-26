@@ -17,6 +17,7 @@ pub mod cleanup;
 pub mod downloads;
 pub mod events;
 mod online;
+pub mod prepare;
 pub mod shares;
 mod sources;
 pub mod suwayomi;
@@ -60,6 +61,8 @@ pub struct AppState {
     pub cleanup: Arc<cleanup::Cleanup>,
     /// Which chapters already queued the ones after them.
     pub ahead: Arc<ahead::Ahead>,
+    /// Raw volumes made into library chapters: its folder, the job running, page analyses.
+    pub prepare: Arc<prepare::Prepare>,
     /// How it is known who is asking.
     pub auth: Arc<auth::Auth>,
 }
@@ -85,6 +88,7 @@ impl AppState {
             shares: Arc::new(shares::Guard::new(side.join("share-unlock.key"))),
             cleanup: Arc::default(),
             ahead: Arc::default(),
+            prepare: Arc::new(prepare::Prepare::new(None, side.join("prepare"))),
             auth: Arc::default(),
             events,
             default_repos: Arc::default(),
@@ -95,6 +99,12 @@ impl AppState {
     /// Repositories offered until the owner saves a list; only `https://` addresses are kept.
     pub fn with_default_repos(mut self, urls: Vec<String>) -> Self {
         self.default_repos = Arc::new(urls.into_iter().filter(|u| u.starts_with("https://") && u.len() <= 500).collect());
+        self
+    }
+
+    /// With a folder of raw volumes for Prepare to read. Its pages, half-done work and logs go under `work`.
+    pub fn with_raw(mut self, raw: Option<PathBuf>, work: PathBuf) -> Self {
+        self.prepare = Arc::new(prepare::Prepare::new(raw, work));
         self
     }
 
@@ -205,6 +215,22 @@ pub fn router(state: AppState) -> Router {
         .route("/api/sources/{id}/series", post(sources::remote_series))
         .route("/api/sources/{id}/library", post(online::add))
         .route("/api/sources/{id}/thumb", get(sources::thumb))
+        .route("/api/prepare", get(prepare::overview))
+        .route("/api/prepare/folder", get(prepare::folder))
+        .route("/api/prepare/scan", post(prepare::scan))
+        .route("/api/prepare/plan", post(prepare::plan))
+        .route("/api/prepare/titles", post(prepare::titles))
+        .route("/api/prepare/titles/read", post(prepare::read_titles))
+        .route("/api/prepare/analysis", post(prepare::analysis))
+        .route("/api/prepare/contents", post(prepare::contents))
+        .route("/api/prepare/page", get(prepare::page))
+        .route("/api/prepare/jobs", post(prepare::add))
+        .route("/api/prepare/jobs/{id}", delete(prepare::remove))
+        .route("/api/prepare/jobs/{id}/log", get(prepare::log))
+        .route("/api/prepare/jobs/{id}/options", get(prepare::options))
+        .route("/api/prepare/jobs/{id}/pause", post(prepare::pause))
+        .route("/api/prepare/jobs/{id}/resume", post(prepare::resume))
+        .route("/api/prepare/jobs/{id}/restart", post(prepare::restart))
         .merge(suwayomi::routes())
         .fallback(web::serve)
         .layer(axum::middleware::from_fn_with_state(state.clone(), auth::check))

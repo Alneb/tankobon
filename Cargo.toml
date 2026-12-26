@@ -17,6 +17,7 @@ tankobon-store = { path = "crates/tankobon-store" }
 tankobon-server = { path = "crates/tankobon-server" }
 tankobon-files = { path = "crates/tankobon-files" }
 tankobon-bridge = { path = "crates/tankobon-bridge" }
+tankobon-prepare = { path = "crates/tankobon-prepare" }
 tankobon-import = { path = "crates/tankobon-import" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
