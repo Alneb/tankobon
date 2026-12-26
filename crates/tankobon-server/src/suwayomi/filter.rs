@@ -176,8 +176,8 @@ text_filter! {
     ends_with_insensitive ends_with_insensitive_all ends_with_insensitive_any true |v, x| v.ends_with(x);
     not_ends_with not_ends_with_all not_ends_with_any false |v, x| !v.ends_with(x);
     not_ends_with_insensitive not_ends_with_insensitive_all not_ends_with_insensitive_any true |v, x| !v.ends_with(x);
-    like like_all like_any false |v, x| like(v, x);
-    like_insensitive like_insensitive_all like_insensitive_any true |v, x| like(v, x);
+    like like_all like_any false like;
+    like_insensitive like_insensitive_all like_insensitive_any true like;
     not_like not_like_all not_like_any false |v, x| !like(v, x);
     not_like_insensitive not_like_insensitive_all not_like_insensitive_any true |v, x| !like(v, x);
 }

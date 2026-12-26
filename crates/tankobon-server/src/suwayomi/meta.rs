@@ -58,6 +58,7 @@ async fn drop<M: Meta>(st: &Here, id: M::Id, keys: Vec<String>, prefixes: Vec<St
 }
 
 /// Any of them.
+#[allow(clippy::duplicated_attributes)] // two fields of one type
 #[derive(Interface)]
 #[graphql(field(name = "key", ty = "&String"), field(name = "value", ty = "&String"))]
 #[allow(dead_code)] // clients name it in fragments; nothing answers with it
