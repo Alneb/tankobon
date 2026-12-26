@@ -90,7 +90,7 @@ pub fn text(b: &[u8]) -> String {
     String::from_utf8_lossy(b).trim().to_owned()
 }
 
-/// Writing messages, for tests.
+/// Writing messages: backups, and tests.
 pub mod write {
     pub fn varint(mut v: u64, out: &mut Vec<u8>) {
         loop {

@@ -1,41 +1,247 @@
-//! Suwayomi's API, as far as its clients here use it (docs/API.md): GraphQL at `/api/graphql` and the few
-//! `/api/v1` addresses. It is a translation only: every change goes through the handlers of tankobon's own API, so
-//! download-ahead, delete-after-read and the rest behave the same whoever is reading.
+//! Suwayomi's API (docs/API.md): the whole of its GraphQL at `/api/graphql`, and the `/api/v1` addresses its clients use.
+//! It is a translation only: every change goes through the handlers of tankobon's own API, so download-ahead,
+//! delete-after-read and the rest behave the same whoever is reading.
 //!
 //! What clients rely on: every Kotlin Long travels as text (`LongString`), a source is known by Tachiyomi's id (0 is
 //! the library folder), category 0 is "Default", and `sourceOrder` counts a series' chapters from 1.
+//!
+//! `tests/suwayomi.graphqls` is Suwayomi's own schema; a test holds this one against it, so that whatever a client was
+//! built to ask is understood here. What tankobon has none of is in `absent.rs`.
 
-use crate::api::{self, ApiError, ApiResult, not_found, now, with_store};
-use crate::sources::{self, Listing};
-use crate::{AppState, downloads, online, shares, updates};
+mod absent;
+mod backup;
+mod filter;
+mod library;
+mod live;
+mod meta;
+mod settings;
+mod sources;
+
+use crate::api::{self, ApiError, ApiResult, not_found, with_store};
+use crate::auth::Access;
+use crate::{AppState, shares};
+use async_graphql::extensions::{Extension as Hook, ExtensionContext, ExtensionFactory, NextPrepareRequest, NextResolve, ResolveInfo};
+use async_graphql::http::MultipartOptions;
 use async_graphql::{
-    Context, EmptySubscription, Enum, InputObject, InputValueError, InputValueResult, Object, OutputType, Scalar, ScalarType, Schema,
+    Context, Enum, InputValueError, InputValueResult, MergedObject, Object, OutputType, Scalar, ScalarType, Schema, ServerResult,
     SimpleObject, Value,
 };
-use axum::extract::{Path, Query as UrlQuery, State};
-use axum::http::HeaderMap;
-use axum::response::Response;
+use axum::body::Body;
+use axum::extract::{Extension, Path, Query as UrlQuery, State, WebSocketUpgrade};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use std::sync::{Arc, LazyLock};
-use tankobon_store::{Category as CategoryRow, ChapterWant, LOCAL, ListedChapter, SeriesRow, SeriesWant, SourceRow, StoreError};
+use tankobon_store::ChapterWant;
 
 type Gql<T> = async_graphql::Result<T>;
 
-static SCHEMA: LazyLock<Schema<Query, Mutation, EmptySubscription>> =
-    LazyLock::new(|| Schema::build(Query, Mutation, EmptySubscription).limit_depth(16).limit_complexity(1000).finish());
+static SCHEMA: LazyLock<Schema<Query, Mutation, live::Subscription>> = LazyLock::new(|| {
+    Schema::build(Query::default(), Mutation::default(), live::Subscription)
+        .register_output_type::<meta::MetaType>()
+        .extension(Gate)
+        .limit_depth(16)
+        .limit_complexity(2000)
+        .finish()
+});
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/graphql", post(graphql))
+        .route("/api/graphql", post(graphql).get(live))
         .route("/api/v1/settings/about", get(|| async { Json(AboutServer::default()) }))
+        .route("/api/v1/backup/export/file", get(backup::export))
         .route("/api/v1/manga/{id}/thumbnail", get(api::cover))
         .route("/api/v1/manga/{id}/chapter/{place}/page/{n}", get(page))
         .route("/api/v1/chapter/{id}/download", get(shares::owner_chapter_file))
 }
 
-async fn graphql(State(st): State<AppState>, Json(req): Json<async_graphql::Request>) -> Json<async_graphql::Response> {
-    Json(SCHEMA.execute(req.data(st)).await)
+// ---- Who is asking
+
+/// The server, and what whoever asks may do with it.
+#[derive(Clone)]
+pub(super) struct Here {
+    app: AppState,
+    access: Access,
+}
+
+impl std::ops::Deref for Here {
+    type Target = AppState;
+    fn deref(&self) -> &AppState {
+        &self.app
+    }
+}
+
+impl Here {
+    /// May look through the library and read. Whatever is answered leaves out how far the owner is.
+    fn guest(&self) -> bool {
+        self.access == Access::Read
+    }
+}
+
+fn state<'a>(ctx: &Context<'a>) -> Gql<&'a Here> {
+    ctx.data::<Here>()
+}
+
+/// All a guest may ask for at the top; everything else is refused, so what is added later starts out closed. The two
+/// `fetch`es a reader sends before it opens a series change nothing for a guest: they get what is known.
+const MAY_ASK: &[&str] = &[
+    "aboutServer",
+    "categories",
+    "category",
+    "chapter",
+    "chapters",
+    "downloadStatus",
+    "lastUpdateTimestamp",
+    "libraryUpdateStatus",
+    "manga",
+    "mangas",
+    "metas",
+    "source",
+    "sources",
+    "trackRecords",
+    "trackers",
+    "fetchChapterPages",
+    "fetchChapters",
+    "fetchManga",
+    "fetchMangaAndChapters",
+];
+
+/// What is the owner's further down: a source's settings can hold a password.
+const OWNERS: &[&str] = &["preferences", "filters", "extension"];
+
+struct Gate;
+
+impl ExtensionFactory for Gate {
+    fn create(&self) -> Arc<dyn Hook> {
+        Arc::new(Gate)
+    }
+}
+
+#[async_trait::async_trait]
+impl Hook for Gate {
+    /// Reading a query goes one call deeper for each bracket in it, so one that nests without end would run out of stack
+    /// and take the server down. No client nests half as deep as this.
+    async fn prepare_request(
+        &self,
+        ctx: &ExtensionContext<'_>,
+        request: async_graphql::Request,
+        next: NextPrepareRequest<'_>,
+    ) -> ServerResult<async_graphql::Request> {
+        if nesting(&request.query) > MAX_NESTING || request.variables.values().any(|v| nested(v) > MAX_NESTING) {
+            return Err(async_graphql::ServerError::new("The question is nested too deep.", None));
+        }
+        next.run(ctx, request).await
+    }
+
+    async fn resolve(&self, ctx: &ExtensionContext<'_>, info: ResolveInfo<'_>, next: NextResolve<'_>) -> ServerResult<Option<Value>> {
+        // Without a word on who asks, nobody may.
+        let guest = ctx.data::<Here>().map_or(true, Here::guest);
+        let top = info.path_node.parent.is_none();
+        let allowed = if top { info.name.starts_with("__") || MAY_ASK.contains(&info.name) } else { !OWNERS.contains(&info.name) };
+        if guest && !allowed {
+            return Err(async_graphql::ServerError::new("Your account can read here, not change things.", None));
+        }
+        next.run(ctx, info).await
+    }
+}
+
+const MAX_NESTING: usize = 24;
+
+/// How deep the brackets of a query go, texts and comments aside.
+fn nesting(query: &str) -> usize {
+    let (mut depth, mut most, mut rest) = (0_usize, 0, query);
+    while let Some(c) = rest.chars().next() {
+        let after = &rest[c.len_utf8()..];
+        rest = match c {
+            '#' => after.find(['\n', '\r']).map_or("", |i| &after[i..]),
+            '"' if after.starts_with("\"\"") => past(&after[2..], "\"\"\"", "\\\"\"\""),
+            '"' => past(after, "\"", "\\"),
+            '{' | '[' | '(' => {
+                depth += 1;
+                most = most.max(depth);
+                after
+            }
+            '}' | ']' | ')' => {
+                depth = depth.saturating_sub(1);
+                after
+            }
+            _ => after,
+        };
+    }
+    most
+}
+
+/// What comes after the end of a text; `escape` (with the character behind a lone backslash) does not end it.
+fn past<'a>(mut s: &'a str, end: &str, escape: &str) -> &'a str {
+    loop {
+        if let Some(after) = s.strip_prefix(escape) {
+            s = if escape == "\\" { after.get(after.chars().next().map_or(0, char::len_utf8)..).unwrap_or("") } else { after };
+        } else if let Some(after) = s.strip_prefix(end) {
+            return after;
+        } else if let Some(c) = s.chars().next() {
+            s = &s[c.len_utf8()..];
+        } else {
+            return s;
+        }
+    }
+}
+
+fn nested(v: &Value) -> usize {
+    match v {
+        Value::List(l) => 1 + l.iter().map(nested).max().unwrap_or(0),
+        Value::Object(o) => 1 + o.values().map(nested).max().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// An answer in words the client shows.
+fn refused(why: &str) -> async_graphql::Error {
+    async_graphql::Error::new(why)
+}
+
+impl From<ApiError> for async_graphql::Error {
+    fn from(e: ApiError) -> Self {
+        async_graphql::Error::new(e.1)
+    }
+}
+
+// ---- In and out
+
+const MAX_ASKED: usize = 2 << 20;
+/// With a file: a backup or an extension.
+const MAX_SENT: usize = 64 << 20;
+
+async fn graphql(State(app): State<AppState>, Extension(access): Extension<Access>, headers: HeaderMap, body: Body) -> ApiResult<Response> {
+    let kind = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or_default();
+    let files = kind.starts_with("multipart/form-data") && access == Access::Full;
+    if !files && !kind.starts_with("application/json") {
+        return Err(ApiError(StatusCode::UNSUPPORTED_MEDIA_TYPE, "ask in JSON".into()));
+    }
+    let max = if files { MAX_SENT } else { MAX_ASKED };
+    let body = axum::body::to_bytes(body, max).await.map_err(|e| ApiError(StatusCode::PAYLOAD_TOO_LARGE, e.to_string()))?;
+    let opts = MultipartOptions::default().max_file_size(MAX_SENT).max_num_files(1);
+    let asked = async_graphql::http::receive_body(Some(kind), &body[..], opts).await;
+    let asked = asked.map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(Json(SCHEMA.execute(asked.data(Here { app, access })).await).into_response())
+}
+
+/// The subscriptions' WebSocket. A page of another site can open one with a signed-in browser, and changes can be asked
+/// for on it too, so only this site's own pages and programs (which send no `Origin`) may.
+async fn live(
+    State(app): State<AppState>,
+    Extension(access): Extension<Access>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> ApiResult<Response> {
+    let text = |h| headers.get(h).and_then(|v: &header::HeaderValue| v.to_str().ok());
+    let own = |origin: &str| origin.split_once("://").map(|(_, host)| host) == text(header::HOST);
+    if text(header::ORIGIN).is_some_and(|o| !own(o)) || headers.get("sec-fetch-site").is_some_and(|v| v == "cross-site") {
+        return Err(ApiError(StatusCode::FORBIDDEN, "refused: another site asked for this".into()));
+    }
+    let ws = ws.protocols(live::PROTOCOLS).max_message_size(MAX_ASKED);
+    let protocol = live::protocol(ws.selected_protocol().and_then(|p| p.to_str().ok()));
+    Ok(ws.on_upgrade(move |socket| live::serve(socket, Here { app, access }, protocol)))
 }
 
 /// A page by its chapter's place in the series, which is how Suwayomi's own page addresses are made.
@@ -50,21 +256,24 @@ async fn page(
     api::page(State(st), Path((chapter, n)), q, headers).await
 }
 
-impl From<ApiError> for async_graphql::Error {
-    fn from(e: ApiError) -> Self {
-        async_graphql::Error::new(e.1)
+// ---- Shared types
+
+/// A 64-bit number as text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+#[serde(into = "String")]
+struct LongString(i64);
+
+impl std::fmt::Display for LongString {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
     }
 }
 
-fn state<'a>(ctx: &Context<'a>) -> Gql<&'a AppState> {
-    ctx.data::<AppState>()
+impl From<LongString> for String {
+    fn from(n: LongString) -> String {
+        n.0.to_string()
+    }
 }
-
-// ---- Scalars, enums, inputs
-
-/// A 64-bit number as text.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct LongString(i64);
 
 #[Scalar(name = "LongString")]
 impl ScalarType for LongString {
@@ -82,523 +291,159 @@ impl ScalarType for LongString {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Enum)]
-enum FetchSourceMangaType {
-    Search,
-    Popular,
-    Latest,
-}
+/// A place in a list: how many came before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Cursor(usize);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Enum)]
-enum MangaStatus {
-    Unknown,
-    Ongoing,
-    Completed,
-    Licensed,
-    PublishingFinished,
-    Cancelled,
-    OnHiatus,
-}
+#[Scalar(name = "Cursor")]
+impl ScalarType for Cursor {
+    fn parse(value: Value) -> InputValueResult<Self> {
+        let n = match &value {
+            Value::String(s) => s.parse().ok(),
+            Value::Number(n) => n.as_u64().and_then(|n| n.try_into().ok()),
+            _ => None,
+        };
+        n.map(Cursor).ok_or_else(|| InputValueError::expected_type(value))
+    }
 
-impl MangaStatus {
-    /// From the words the library uses (`online::STATUS`).
-    fn of(word: &str) -> Self {
-        match word {
-            "ongoing" => Self::Ongoing,
-            "completed" => Self::Completed,
-            "licensed" => Self::Licensed,
-            "publishing finished" => Self::PublishingFinished,
-            "cancelled" => Self::Cancelled,
-            "on hiatus" => Self::OnHiatus,
-            _ => Self::Unknown,
-        }
+    fn to_value(&self) -> Value {
+        Value::String(self.0.to_string())
     }
 }
 
+/// What is not known counts as the lowest either way, so the `NULLS` ones sort like their plain ones.
 #[derive(Clone, Copy, PartialEq, Eq, Enum)]
 enum SortOrder {
     Asc,
     Desc,
+    AscNullsFirst,
+    DescNullsFirst,
+    AscNullsLast,
+    DescNullsLast,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Enum)]
-enum ChapterOrderBy {
-    SourceOrder,
-    Name,
-    UploadDate,
-    ChapterNumber,
-    LastReadAt,
-    FetchedAt,
+impl SortOrder {
+    fn down(self) -> bool {
+        matches!(self, Self::Desc | Self::DescNullsFirst | Self::DescNullsLast)
+    }
 }
 
-#[derive(InputObject)]
-struct ChapterOrderInput {
-    by: ChapterOrderBy,
-    by_type: Option<SortOrder>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Enum)]
-enum MangaOrderBy {
-    Id,
-    Title,
-    InLibraryAt,
-    LastFetchedAt,
-}
-
-#[derive(InputObject)]
-struct MangaOrderInput {
-    by: MangaOrderBy,
-    by_type: Option<SortOrder>,
-}
-
-#[derive(InputObject, Default)]
-struct MangaConditionInput {
-    id: Option<i64>,
-    in_library: Option<bool>,
-    source_id: Option<LongString>,
-}
-
-#[derive(InputObject, Default)]
-struct ChapterConditionInput {
-    id: Option<i64>,
-    manga_id: Option<i64>,
-    is_read: Option<bool>,
-    is_downloaded: Option<bool>,
-    is_bookmarked: Option<bool>,
-}
-
-#[derive(InputObject, Default)]
-struct BooleanFilterInput {
-    equal_to: Option<bool>,
-}
-
-#[derive(InputObject, Default)]
-struct ChapterFilterInput {
-    in_library: Option<BooleanFilterInput>,
-}
-
-#[derive(InputObject)]
-struct FetchSourceMangaInput {
-    client_mutation_id: Option<String>,
-    source: LongString,
-    #[graphql(name = "type")]
-    kind: FetchSourceMangaType,
-    page: u32,
-    query: Option<String>,
-}
-
-#[derive(InputObject)]
-struct FetchMangaAndChaptersInput {
-    client_mutation_id: Option<String>,
-    id: i64,
-    #[graphql(default = true)]
-    fetch_manga: bool,
-    #[graphql(default = true)]
-    fetch_chapters: bool,
-}
-
-#[derive(InputObject)]
-struct UpdateMangaPatchInput {
-    in_library: Option<bool>,
-}
-
-#[derive(InputObject)]
-struct UpdateMangaInput {
-    client_mutation_id: Option<String>,
-    id: i64,
-    patch: UpdateMangaPatchInput,
-}
-
-#[derive(InputObject)]
-struct UpdateMangaCategoriesPatchInput {
-    add_to_categories: Option<Vec<i64>>,
-    remove_from_categories: Option<Vec<i64>>,
-    clear_categories: Option<bool>,
-}
-
-#[derive(InputObject)]
-struct UpdateMangaCategoriesInput {
-    client_mutation_id: Option<String>,
-    id: i64,
-    patch: UpdateMangaCategoriesPatchInput,
-}
-
-#[derive(InputObject, Clone, Copy)]
-struct UpdateChapterPatchInput {
-    is_read: Option<bool>,
-    is_bookmarked: Option<bool>,
-    last_page_read: Option<i64>,
-}
-
-#[derive(InputObject)]
-struct UpdateChapterInput {
-    client_mutation_id: Option<String>,
-    id: i64,
-    patch: UpdateChapterPatchInput,
-}
-
-#[derive(InputObject)]
-struct UpdateChaptersInput {
-    client_mutation_id: Option<String>,
-    ids: Vec<i64>,
-    patch: UpdateChapterPatchInput,
-}
-
-#[derive(InputObject)]
-struct FetchChapterPagesInput {
-    client_mutation_id: Option<String>,
-    chapter_id: i64,
-}
-
-#[derive(InputObject)]
-struct ChapterDownloadsInput {
-    client_mutation_id: Option<String>,
-    ids: Vec<i64>,
-}
-
-#[derive(InputObject)]
-struct ChapterDownloadInput {
-    client_mutation_id: Option<String>,
-    id: i64,
-}
-
-/// An input with nothing in it but the client's own mark.
-#[derive(InputObject, Default)]
-struct BareInput {
-    client_mutation_id: Option<String>,
-}
-
-// ---- Types
-
-#[derive(SimpleObject)]
+#[derive(SimpleObject, Clone)]
 struct PageInfo {
     has_next_page: bool,
     has_previous_page: bool,
+    start_cursor: Option<Cursor>,
+    end_cursor: Option<Cursor>,
 }
 
-/// A Suwayomi connection. `edges` is left out: Suwayomi itself fills in only the first and last.
-#[derive(SimpleObject)]
-#[graphql(concrete(name = "MangaNodeList", params(Manga)))]
-#[graphql(concrete(name = "ChapterNodeList", params(Chapter)))]
-#[graphql(concrete(name = "CategoryNodeList", params(Category)))]
-#[graphql(concrete(name = "SourceNodeList", params(Source)))]
-struct NodeList<T: OutputType> {
+#[derive(SimpleObject, Clone)]
+#[graphql(concrete(name = "MangaEdge", params(library::Manga)))]
+#[graphql(concrete(name = "ChapterEdge", params(library::Chapter)))]
+#[graphql(concrete(name = "CategoryEdge", params(library::Category)))]
+#[graphql(concrete(name = "SourceEdge", params(sources::Source)))]
+#[graphql(concrete(name = "ExtensionEdge", params(sources::Extension)))]
+#[graphql(concrete(name = "ExtensionStoreEdge", params(sources::ExtensionStore)))]
+#[graphql(concrete(name = "MetaEdge", params(meta::GlobalMeta)))]
+#[graphql(concrete(name = "TrackerEdge", params(absent::Tracker)))]
+#[graphql(concrete(name = "TrackRecordEdge", params(absent::TrackRecord)))]
+struct Edge<T: OutputType> {
+    cursor: Cursor,
+    node: T,
+}
+
+/// A Suwayomi connection.
+#[derive(SimpleObject, Clone)]
+#[graphql(concrete(name = "MangaNodeList", params(library::Manga)))]
+#[graphql(concrete(name = "ChapterNodeList", params(library::Chapter)))]
+#[graphql(concrete(name = "CategoryNodeList", params(library::Category)))]
+#[graphql(concrete(name = "SourceNodeList", params(sources::Source)))]
+#[graphql(concrete(name = "ExtensionNodeList", params(sources::Extension)))]
+#[graphql(concrete(name = "ExtensionStoreNodeList", params(sources::ExtensionStore)))]
+#[graphql(concrete(name = "GlobalMetaNodeList", params(meta::GlobalMeta)))]
+#[graphql(concrete(name = "TrackerNodeList", params(absent::Tracker)))]
+#[graphql(concrete(name = "TrackRecordNodeList", params(absent::TrackRecord)))]
+struct NodeList<T: OutputType>
+where
+    Edge<T>: OutputType,
+{
     nodes: Vec<T>,
+    /// The first and the last, as Suwayomi itself fills it in.
+    edges: Vec<Edge<T>>,
     page_info: PageInfo,
     /// All that fit the conditions, not only the ones on this page.
     total_count: usize,
 }
 
-impl<T: OutputType> NodeList<T> {
-    fn cut(all: Vec<T>, offset: Option<usize>, first: Option<usize>) -> Self {
-        let (total, from) = (all.len(), offset.unwrap_or(0));
-        let nodes: Vec<T> = all.into_iter().skip(from).take(first.unwrap_or(usize::MAX)).collect();
-        let page_info = PageInfo { has_next_page: from.saturating_add(nodes.len()) < total, has_previous_page: from > 0 && total > 0 };
-        NodeList { nodes, page_info, total_count: total }
+#[derive(Default)]
+struct Paging {
+    before: Option<Cursor>,
+    after: Option<Cursor>,
+    first: Option<i32>,
+    last: Option<i32>,
+    offset: Option<i32>,
+}
+
+impl<T: OutputType + Clone> NodeList<T>
+where
+    Edge<T>: OutputType,
+{
+    fn cut(all: Vec<T>, p: Paging) -> Self {
+        let size = |n: Option<i32>| n.map(|n| usize::try_from(n).unwrap_or(0));
+        let total = all.len();
+        let mut end = p.before.map_or(total, |c| c.0.min(total));
+        let mut from = p.after.map_or(0, |c| c.0.saturating_add(1)).saturating_add(size(p.offset).unwrap_or(0)).min(end);
+        if let Some(n) = size(p.first) {
+            end = end.min(from.saturating_add(n));
+        }
+        if let Some(n) = size(p.last) {
+            from = from.max(end.saturating_sub(n));
+        }
+        let nodes: Vec<T> = all.into_iter().skip(from).take(end - from).collect();
+        let edge = |i: usize| Edge { cursor: Cursor(from + i), node: nodes[i].clone() };
+        let edges = match nodes.len() {
+            0 => Vec::new(),
+            1 => vec![edge(0)],
+            n => vec![edge(0), edge(n - 1)],
+        };
+        let page_info = PageInfo {
+            has_next_page: end < total,
+            has_previous_page: from > 0,
+            start_cursor: edges.first().map(|e| e.cursor),
+            end_cursor: edges.last().map(|e| e.cursor),
+        };
+        NodeList { nodes, edges, page_info, total_count: total }
     }
 
     fn all(nodes: Vec<T>) -> Self {
-        Self::cut(nodes, None, None)
+        Self::cut(nodes, Paging::default())
     }
 }
 
-#[derive(Clone)]
-struct Category {
-    id: i64,
-    name: String,
-    order: i64,
-}
-
-impl Category {
-    /// Suwayomi's shelf for series in no category, always there and always first.
-    fn none() -> Self {
-        Category { id: 0, name: "Default".into(), order: 0 }
-    }
-
-    fn list(rows: Vec<CategoryRow>) -> Vec<Self> {
-        let own = rows.into_iter().zip(1..).map(|(c, order)| Category { id: c.id, name: c.name, order });
-        std::iter::once(Self::none()).chain(own).collect()
-    }
-}
-
-#[Object(name = "CategoryType")]
-impl Category {
-    async fn id(&self) -> i64 {
-        self.id
-    }
-    async fn name(&self) -> &str {
-        &self.name
-    }
-    async fn order(&self) -> i64 {
-        self.order
-    }
-    async fn default(&self) -> bool {
-        self.id == 0
-    }
-    async fn mangas(&self, ctx: &Context<'_>) -> Gql<NodeList<Manga>> {
-        let want = SeriesWant { in_library: Some(true), category: Some(self.id), ..Default::default() };
-        Ok(NodeList::all(mangas(state(ctx)?, want).await?))
-    }
-}
-
-struct Source {
-    id: i64,
-    /// None: the library folder, or a source whose extension is gone.
-    row: Option<SourceRow>,
-}
-
-impl Source {
-    fn label(&self) -> String {
-        match &self.row {
-            Some(r) if r.lang.is_empty() || r.lang == "all" => r.name.clone(),
-            Some(r) => format!("{} ({})", r.name, r.lang.to_uppercase()),
-            None if self.id == LOCAL => "Local source".into(),
-            None => self.id.to_string(),
+/// The inputs of mutations: each has the client's own mark, which is sent back.
+macro_rules! inputs {
+    ($($(#[$a:meta])* $name:ident { $($(#[$m:meta])* $f:ident: $t:ty),* $(,)? })*) => {$(
+        $(#[$a])*
+        #[derive(async_graphql::InputObject)]
+        #[allow(dead_code)]
+        struct $name {
+            client_mutation_id: Option<String>,
+            $($(#[$m])* $f: $t,)*
         }
-    }
+    )*};
 }
 
-#[Object(name = "SourceType")]
-impl Source {
-    async fn id(&self) -> LongString {
-        LongString(self.id)
-    }
-    async fn name(&self) -> String {
-        self.row.as_ref().map_or_else(|| self.label(), |r| r.name.clone())
-    }
-    async fn lang(&self) -> &str {
-        self.row.as_ref().map_or("localsourcelang", |r| &r.lang)
-    }
-    async fn display_name(&self) -> String {
-        self.label()
-    }
-    async fn icon_url(&self) -> String {
-        self.row.as_ref().map(|r| format!("/api/extensions/{}/icon", r.pkg)).unwrap_or_default()
-    }
-    async fn is_nsfw(&self) -> bool {
-        self.row.as_ref().is_some_and(|r| r.nsfw)
-    }
-    async fn is_configurable(&self) -> bool {
-        self.row.as_ref().is_some_and(|r| r.configurable)
-    }
-    async fn supports_latest(&self) -> bool {
-        self.row.as_ref().is_some_and(|r| r.supports_latest)
-    }
-}
-
-struct Manga {
-    row: SeriesRow,
-    /// Every category, asked for once for a whole list.
-    categories: Arc<Vec<Category>>,
-}
-
-#[derive(SimpleObject)]
-#[graphql(name = "MangaUserType")]
-struct MangaUser {
-    in_library: bool,
-    unread_count: i64,
-    download_count: i64,
-    bookmark_count: i64,
-}
-
-#[Object(name = "MangaType")]
-impl Manga {
-    async fn id(&self) -> i64 {
-        self.row.id
-    }
-    async fn source_id(&self) -> LongString {
-        LongString(self.row.source)
-    }
-    async fn url(&self) -> &str {
-        &self.row.url
-    }
-    async fn title(&self) -> &str {
-        &self.row.title
-    }
-    async fn thumbnail_url(&self) -> String {
-        format!("/api/v1/manga/{}/thumbnail", self.row.id)
-    }
-    async fn artist(&self) -> Option<&str> {
-        self.row.artist.as_deref()
-    }
-    async fn author(&self) -> Option<&str> {
-        self.row.author.as_deref()
-    }
-    async fn description(&self) -> Option<&str> {
-        self.row.description.as_deref()
-    }
-    async fn genre(&self) -> &[String] {
-        &self.row.genres
-    }
-    async fn status(&self) -> MangaStatus {
-        MangaStatus::of(&self.row.status)
-    }
-    /// Whether its details are known, or only a listing named it.
-    async fn initialized(&self) -> bool {
-        self.row.source == LOCAL || self.row.checked_at.is_some()
-    }
-    async fn in_library(&self) -> bool {
-        self.row.in_library
-    }
-    async fn in_library_at(&self) -> LongString {
-        LongString(self.row.added_at.unwrap_or(0))
-    }
-    async fn unread_count(&self) -> i64 {
-        self.row.unread
-    }
-    async fn download_count(&self) -> i64 {
-        self.row.downloaded
-    }
-    async fn bookmark_count(&self) -> i64 {
-        self.row.bookmarked
-    }
-    async fn user(&self) -> MangaUser {
-        MangaUser {
-            in_library: self.row.in_library,
-            unread_count: self.row.unread,
-            download_count: self.row.downloaded,
-            bookmark_count: self.row.bookmarked,
+macro_rules! payloads {
+    ($($name:ident { $($f:ident: $t:ty),* $(,)? })*) => {$(
+        #[derive(async_graphql::SimpleObject)]
+        struct $name {
+            client_mutation_id: Option<String>,
+            $($f: $t,)*
         }
-    }
-    async fn categories(&self) -> NodeList<Category> {
-        let ids: &[i64] = if self.row.categories.is_empty() { &[0] } else { &self.row.categories };
-        NodeList::all(self.categories.iter().filter(|c| ids.contains(&c.id)).cloned().collect())
-    }
-    async fn source(&self, ctx: &Context<'_>) -> Gql<Source> {
-        let id = self.row.source;
-        Ok(Source { id, row: with_store(state(ctx)?, move |s| s.source(id)).await? })
-    }
-    async fn chapters(&self, ctx: &Context<'_>) -> Gql<NodeList<Chapter>> {
-        Ok(NodeList::all(chapters(state(ctx)?, ChapterWant { series: Some(self.row.id), ..Default::default() }).await?))
-    }
+    )*};
 }
+use {inputs, payloads};
 
-struct Chapter(ListedChapter);
-
-#[derive(SimpleObject)]
-#[graphql(name = "ChapterUserType")]
-struct ChapterUser {
-    is_read: bool,
-    is_bookmarked: bool,
-    is_downloaded: bool,
-    last_page_read: i64,
-    last_read_at: LongString,
-}
-
-#[Object(name = "ChapterType")]
-impl Chapter {
-    async fn id(&self) -> i64 {
-        self.0.row.id
-    }
-    async fn url(&self) -> &str {
-        &self.0.row.url
-    }
-    async fn name(&self) -> &str {
-        &self.0.row.name
-    }
-    /// In milliseconds, as sources give it.
-    async fn upload_date(&self) -> LongString {
-        LongString(self.0.row.uploaded_at.unwrap_or(0).saturating_mul(1000))
-    }
-    async fn fetched_at(&self) -> LongString {
-        LongString(self.0.row.fetched_at)
-    }
-    async fn chapter_number(&self) -> f64 {
-        self.0.row.number.unwrap_or(-1.0)
-    }
-    async fn scanlator(&self) -> Option<&str> {
-        self.0.row.scanlator.as_deref()
-    }
-    async fn source_order(&self) -> i64 {
-        self.0.place
-    }
-    async fn manga_id(&self) -> i64 {
-        self.0.series_id
-    }
-    async fn page_count(&self) -> i64 {
-        self.0.row.page_count.unwrap_or(-1)
-    }
-    async fn is_read(&self) -> bool {
-        self.0.row.read
-    }
-    async fn is_bookmarked(&self) -> bool {
-        self.0.row.bookmarked
-    }
-    async fn is_downloaded(&self) -> bool {
-        self.0.row.downloaded
-    }
-    async fn last_page_read(&self) -> i64 {
-        self.0.row.last_page
-    }
-    async fn last_read_at(&self) -> LongString {
-        LongString(self.0.row.last_read_at.unwrap_or(0))
-    }
-    async fn user(&self) -> ChapterUser {
-        let c = &self.0.row;
-        ChapterUser {
-            is_read: c.read,
-            is_bookmarked: c.bookmarked,
-            is_downloaded: c.downloaded,
-            last_page_read: c.last_page,
-            last_read_at: LongString(c.last_read_at.unwrap_or(0)),
-        }
-    }
-    async fn manga(&self, ctx: &Context<'_>) -> Gql<Manga> {
-        manga(state(ctx)?, self.0.series_id).await
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Enum)]
-enum DownloaderState {
-    Started,
-    Stopped,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Enum)]
-enum DownloadState {
-    Queued,
-    Downloading,
-    Finished,
-    Error,
-}
-
-struct Download {
-    chapter: i64,
-    series: i64,
-    position: i64,
-    tries: i64,
-    state: DownloadState,
-    /// From 0 to 1.
-    progress: f64,
-}
-
-#[Object(name = "DownloadType")]
-impl Download {
-    async fn progress(&self) -> f64 {
-        self.progress
-    }
-    async fn state(&self) -> DownloadState {
-        self.state
-    }
-    async fn tries(&self) -> i64 {
-        self.tries
-    }
-    async fn position(&self) -> i64 {
-        self.position
-    }
-    async fn chapter(&self, ctx: &Context<'_>) -> Gql<Chapter> {
-        chapter(state(ctx)?, self.chapter).await
-    }
-    async fn manga(&self, ctx: &Context<'_>) -> Gql<Manga> {
-        manga(state(ctx)?, self.series).await
-    }
-}
-
-#[derive(SimpleObject)]
-struct DownloadStatus {
-    state: DownloaderState,
-    queue: Vec<Download>,
-}
+// ---- The roots
 
 #[derive(SimpleObject, serde::Serialize)]
 #[graphql(name = "AboutServerPayload")]
@@ -606,419 +451,61 @@ struct DownloadStatus {
 struct AboutServer {
     name: &'static str,
     version: &'static str,
+    revision: &'static str,
     build_type: &'static str,
+    build_time: LongString,
+    github: &'static str,
+    discord: &'static str,
 }
 
 impl Default for AboutServer {
     fn default() -> Self {
-        AboutServer { name: "tankobon", version: env!("CARGO_PKG_VERSION"), build_type: "Stable" }
+        AboutServer {
+            name: "tankobon",
+            version: env!("CARGO_PKG_VERSION"),
+            revision: "",
+            build_type: "Stable",
+            build_time: LongString(0),
+            github: env!("CARGO_PKG_REPOSITORY"),
+            discord: "",
+        }
     }
 }
 
-// ---- Reading the store
-
-async fn mangas(st: &AppState, want: SeriesWant) -> Gql<Vec<Manga>> {
-    let (rows, categories) = with_store(st, move |s| Ok((s.series_rows(&want)?, s.categories()?))).await?;
-    let categories = Arc::new(Category::list(categories));
-    Ok(rows.into_iter().map(|row| Manga { row, categories: categories.clone() }).collect())
-}
-
-async fn manga(st: &AppState, id: i64) -> Gql<Manga> {
-    mangas(st, SeriesWant { id: Some(id), ..Default::default() }).await?.pop().ok_or_else(|| not_found("series").into())
-}
-
-async fn chapters(st: &AppState, want: ChapterWant) -> Gql<Vec<Chapter>> {
-    Ok(with_store(st, move |s| s.chapter_rows(&want)).await?.into_iter().map(Chapter).collect())
-}
-
-async fn chapter(st: &AppState, id: i64) -> Gql<Chapter> {
-    chapters(st, ChapterWant { id: Some(id), ..Default::default() }).await?.pop().ok_or_else(|| not_found("chapter").into())
-}
-
-/// Sorts by the first key, ties by the next, and so on: the last key is sorted by first, and the sort keeps ties.
-fn sort_chapters(list: &mut [Chapter], order: &[ChapterOrderInput]) {
-    for o in order.iter().rev() {
-        list.sort_by(|a, b| {
-            let (x, y) = (&a.0.row, &b.0.row);
-            let by = match o.by {
-                ChapterOrderBy::SourceOrder => a.0.place.cmp(&b.0.place),
-                ChapterOrderBy::Name => x.name.cmp(&y.name),
-                ChapterOrderBy::UploadDate => x.uploaded_at.cmp(&y.uploaded_at),
-                ChapterOrderBy::ChapterNumber => x.number.unwrap_or(-1.0).total_cmp(&y.number.unwrap_or(-1.0)),
-                ChapterOrderBy::LastReadAt => x.last_read_at.cmp(&y.last_read_at),
-                ChapterOrderBy::FetchedAt => x.fetched_at.cmp(&y.fetched_at),
-            };
-            if o.by_type == Some(SortOrder::Desc) { by.reverse() } else { by }
-        });
-    }
-}
-
-fn sort_mangas(list: &mut [Manga], order: &[MangaOrderInput]) {
-    for o in order.iter().rev() {
-        list.sort_by(|a, b| {
-            let (x, y) = (&a.row, &b.row);
-            let by = match o.by {
-                MangaOrderBy::Id => x.id.cmp(&y.id),
-                MangaOrderBy::Title => x.title.to_lowercase().cmp(&y.title.to_lowercase()),
-                MangaOrderBy::InLibraryAt => x.added_at.cmp(&y.added_at),
-                MangaOrderBy::LastFetchedAt => x.checked_at.cmp(&y.checked_at),
-            };
-            if o.by_type == Some(SortOrder::Desc) { by.reverse() } else { by }
-        });
-    }
-}
-
-async fn download_status(st: &AppState) -> Gql<DownloadStatus> {
-    let queue: Vec<Download> = downloads::items(st)
-        .await?
-        .into_iter()
-        .map(|i| Download {
-            chapter: i.item.chapter_id,
-            series: i.item.series_id,
-            position: i.item.position,
-            tries: i.item.attempts,
-            state: match i.item.state.as_str() {
-                "downloading" => DownloadState::Downloading,
-                "error" => DownloadState::Error,
-                _ => DownloadState::Queued,
-            },
-            progress: match (i.done, i.total) {
-                (Some(done), Some(total)) if total > 0 => done as f64 / total as f64,
-                _ => 0.0,
-            },
-        })
-        .collect();
-    let running = !st.downloads.is_paused() && queue.iter().any(|d| d.state != DownloadState::Error);
-    Ok(DownloadStatus { state: if running { DownloaderState::Started } else { DownloaderState::Stopped }, queue })
-}
-
-// ---- Queries
-
-struct Query;
+#[derive(Default)]
+struct AboutQuery;
 
 #[Object]
-impl Query {
+impl AboutQuery {
     async fn about_server(&self) -> AboutServer {
         AboutServer::default()
     }
-
-    async fn categories(&self, ctx: &Context<'_>) -> Gql<NodeList<Category>> {
-        Ok(NodeList::all(Category::list(with_store(state(ctx)?, |s| s.categories()).await?)))
-    }
-
-    async fn category(&self, ctx: &Context<'_>, id: i64) -> Gql<Category> {
-        let all = Category::list(with_store(state(ctx)?, |s| s.categories()).await?);
-        all.into_iter().find(|c| c.id == id).ok_or_else(|| not_found("category").into())
-    }
-
-    async fn sources(&self, ctx: &Context<'_>) -> Gql<NodeList<Source>> {
-        let rows = with_store(state(ctx)?, |s| s.sources()).await?;
-        let online = rows.into_iter().map(|r| Source { id: r.id, row: Some(r) });
-        Ok(NodeList::all(std::iter::once(Source { id: LOCAL, row: None }).chain(online).collect()))
-    }
-
-    async fn source(&self, ctx: &Context<'_>, id: LongString) -> Gql<Source> {
-        let row = with_store(state(ctx)?, move |s| s.source(id.0)).await?;
-        if row.is_none() && id.0 != LOCAL {
-            return Err(not_installed(id.0));
-        }
-        Ok(Source { id: id.0, row })
-    }
-
-    async fn manga(&self, ctx: &Context<'_>, id: i64) -> Gql<Manga> {
-        manga(state(ctx)?, id).await
-    }
-
-    async fn mangas(
-        &self,
-        ctx: &Context<'_>,
-        condition: Option<MangaConditionInput>,
-        order: Option<Vec<MangaOrderInput>>,
-        first: Option<usize>,
-        offset: Option<usize>,
-    ) -> Gql<NodeList<Manga>> {
-        let c = condition.unwrap_or_default();
-        let want = SeriesWant { id: c.id, in_library: c.in_library, source: c.source_id.map(|s| s.0), category: None };
-        let mut list = mangas(state(ctx)?, want).await?;
-        sort_mangas(&mut list, &order.unwrap_or_default());
-        Ok(NodeList::cut(list, offset, first))
-    }
-
-    async fn chapter(&self, ctx: &Context<'_>, id: i64) -> Gql<Chapter> {
-        chapter(state(ctx)?, id).await
-    }
-
-    async fn chapters(
-        &self,
-        ctx: &Context<'_>,
-        condition: Option<ChapterConditionInput>,
-        filter: Option<ChapterFilterInput>,
-        order: Option<Vec<ChapterOrderInput>>,
-        first: Option<usize>,
-        offset: Option<usize>,
-    ) -> Gql<NodeList<Chapter>> {
-        let c = condition.unwrap_or_default();
-        let want = ChapterWant {
-            id: c.id,
-            series: c.manga_id,
-            read: c.is_read,
-            downloaded: c.is_downloaded,
-            bookmarked: c.is_bookmarked,
-            in_library: filter.and_then(|f| f.in_library).and_then(|f| f.equal_to),
-        };
-        let mut list = chapters(state(ctx)?, want).await?;
-        sort_chapters(&mut list, &order.unwrap_or_default());
-        Ok(NodeList::cut(list, offset, first))
-    }
-
-    async fn download_status(&self, ctx: &Context<'_>) -> Gql<DownloadStatus> {
-        download_status(state(ctx)?).await
-    }
 }
 
-// ---- Mutations
+#[derive(MergedObject, Default)]
+struct Query(
+    AboutQuery,
+    library::LibraryQuery,
+    sources::SourceQuery,
+    meta::MetaQuery,
+    settings::SettingsQuery,
+    backup::BackupQuery,
+    absent::AbsentQuery,
+);
 
-#[derive(SimpleObject)]
-struct FetchSourceMangaPayload {
-    client_mutation_id: Option<String>,
-    mangas: Vec<Manga>,
-    has_next_page: bool,
-}
-
-#[derive(SimpleObject)]
-struct MangaPayload {
-    client_mutation_id: Option<String>,
-    manga: Manga,
-}
-
-#[derive(SimpleObject)]
-struct FetchMangaAndChaptersPayload {
-    client_mutation_id: Option<String>,
-    manga: Manga,
-    chapters: Vec<Chapter>,
-}
-
-#[derive(SimpleObject)]
-struct UpdateChapterPayload {
-    client_mutation_id: Option<String>,
-    chapter: Chapter,
-}
-
-#[derive(SimpleObject)]
-struct UpdateChaptersPayload {
-    client_mutation_id: Option<String>,
-    chapters: Vec<Chapter>,
-}
-
-#[derive(SimpleObject)]
-struct FetchChapterPagesPayload {
-    client_mutation_id: Option<String>,
-    pages: Vec<String>,
-    chapter: Chapter,
-}
-
-#[derive(SimpleObject)]
-struct DownloadsPayload {
-    client_mutation_id: Option<String>,
-    download_status: DownloadStatus,
-}
-
-#[derive(SimpleObject)]
-struct BarePayload {
-    client_mutation_id: Option<String>,
-}
-
-/// In Suwayomi's words, which its clients recognise.
-fn not_installed(source: i64) -> async_graphql::Error {
-    async_graphql::Error::new(format!("Source not installed: {source}"))
-}
-
-/// Asks a series' source for its details and chapters (or scans the library folder for a local one).
-async fn refresh(st: &AppState, id: i64) -> Gql<()> {
-    let source = manga(st, id).await?.row.source;
-    if source != LOCAL && with_store(st, move |s| s.source(source)).await?.is_none() {
-        return Err(not_installed(source));
-    }
-    let _ = online::refresh(State(st.clone()), Path(id)).await?;
-    Ok(())
-}
-
-async fn patch_chapter(st: &AppState, id: i64, p: UpdateChapterPatchInput) -> Gql<()> {
-    let was = chapter(st, id).await?;
-    // Reading a read chapter again: unread first (which forgets the page), then where you are.
-    if p.is_read == Some(false) && was.0.row.read {
-        with_store(st, move |s| s.set_read(&[id], false)).await?;
-    }
-    match (p.last_page_read, p.is_read) {
-        (Some(page), read) => {
-            let body = api::ProgressBody { page, finished: read == Some(true), seconds: 0, incognito: false };
-            api::progress(State(st.clone()), Path(id), Json(body)).await?;
-        }
-        (None, Some(true)) => {
-            let _ = api::mark_read(State(st.clone()), Json(api::MarkRead { ids: vec![id], read: true })).await?;
-        }
-        (None, _) => {}
-    }
-    if let Some(on) = p.is_bookmarked {
-        with_store(st, move |s| s.set_bookmarked(id, on)).await?;
-    }
-    Ok(())
-}
-
-async fn enqueue(st: &AppState, ids: Vec<i64>, client_mutation_id: Option<String>) -> Gql<DownloadsPayload> {
-    with_store(st, move |s| s.enqueue(&ids, now())).await?;
-    st.downloads.changed();
-    Ok(DownloadsPayload { client_mutation_id, download_status: download_status(st).await? })
-}
-
-async fn dequeue(st: &AppState, ids: Vec<i64>, client_mutation_id: Option<String>) -> Gql<DownloadsPayload> {
-    let _ = downloads::dequeue(State(st.clone()), Json(downloads::Dequeue { chapters: Some(ids) })).await?;
-    Ok(DownloadsPayload { client_mutation_id, download_status: download_status(st).await? })
-}
-
-async fn pause(st: &AppState, paused: bool, input: Option<BareInput>) -> Gql<DownloadsPayload> {
-    downloads::pause(State(st.clone()), Json(downloads::Pause { paused })).await;
-    let client_mutation_id = input.unwrap_or_default().client_mutation_id;
-    Ok(DownloadsPayload { client_mutation_id, download_status: download_status(st).await? })
-}
-
-struct Mutation;
-
-#[Object]
-impl Mutation {
-    /// One page of what a source lists. Every series gets an id, so that the client can open it.
-    async fn fetch_source_manga(&self, ctx: &Context<'_>, input: FetchSourceMangaInput) -> Gql<FetchSourceMangaPayload> {
-        let st = state(ctx)?;
-        let client_mutation_id = input.client_mutation_id;
-        let (source, query) = (input.source.0, input.query.unwrap_or_default());
-        if source == LOCAL {
-            let query = if input.kind == FetchSourceMangaType::Search { query.trim().to_lowercase() } else { String::new() };
-            let mut all = mangas(st, SeriesWant { in_library: Some(true), source: Some(LOCAL), ..Default::default() }).await?;
-            all.retain(|m| input.page <= 1 && m.row.title.to_lowercase().contains(&query));
-            return Ok(FetchSourceMangaPayload { client_mutation_id, mangas: all, has_next_page: false });
-        }
-        if with_store(st, move |s| s.source(source)).await?.is_none() {
-            return Err(not_installed(source));
-        }
-        let kind = match input.kind {
-            FetchSourceMangaType::Popular => Listing::Popular,
-            FetchSourceMangaType::Latest => Listing::Latest,
-            FetchSourceMangaType::Search => Listing::Search { query, filters: None },
-        };
-        let page = sources::listing(st, source, kind, input.page).await?;
-        let listed: Vec<_> = page.mangas.iter().map(|m| online::into_store(m, &[]).0).collect();
-        let rows = with_store(st, move |s| {
-            let mut rows = Vec::with_capacity(listed.len());
-            for id in s.remember_listed(source, &listed)? {
-                rows.extend(s.series_rows(&SeriesWant { id: Some(id), ..Default::default() })?);
-            }
-            Ok::<_, StoreError>((rows, s.categories()?))
-        })
-        .await?;
-        let categories = Arc::new(Category::list(rows.1));
-        let mangas = rows.0.into_iter().map(|row| Manga { row, categories: categories.clone() }).collect();
-        Ok(FetchSourceMangaPayload { client_mutation_id, mangas, has_next_page: page.has_next_page })
-    }
-
-    async fn fetch_manga_and_chapters(&self, ctx: &Context<'_>, input: FetchMangaAndChaptersInput) -> Gql<FetchMangaAndChaptersPayload> {
-        let st = state(ctx)?;
-        // Sources answer both in one call, so either asks for both.
-        if input.fetch_manga || input.fetch_chapters {
-            refresh(st, input.id).await?;
-        }
-        let list = chapters(st, ChapterWant { series: Some(input.id), ..Default::default() }).await?;
-        Ok(FetchMangaAndChaptersPayload { client_mutation_id: input.client_mutation_id, manga: manga(st, input.id).await?, chapters: list })
-    }
-
-    async fn update_manga(&self, ctx: &Context<'_>, input: UpdateMangaInput) -> Gql<MangaPayload> {
-        let (st, id) = (state(ctx)?, input.id);
-        let was = manga(st, id).await?.row;
-        if let Some(on) = input.patch.in_library.filter(|&on| on != was.in_library) {
-            // Its chapters first: arriving after it joined the library they would all be news, and download.
-            if on && was.source != LOCAL && was.checked_at.is_none() {
-                refresh(st, id).await?;
-            }
-            with_store(st, move |s| s.set_in_library(id, on, now())).await?;
-        }
-        Ok(MangaPayload { client_mutation_id: input.client_mutation_id, manga: manga(st, id).await? })
-    }
-
-    async fn update_manga_categories(&self, ctx: &Context<'_>, input: UpdateMangaCategoriesInput) -> Gql<MangaPayload> {
-        let (st, id) = (state(ctx)?, input.id);
-        let was = manga(st, id).await?.row;
-        // Category 0 is having none: not something to add or remove.
-        let own = |ids: Option<Vec<i64>>| ids.unwrap_or_default().into_iter().filter(|&c| c != 0).collect::<Vec<i64>>();
-        let add = own(input.patch.add_to_categories);
-        let mut remove = own(input.patch.remove_from_categories);
-        if input.patch.clear_categories == Some(true) {
-            remove = was.categories.into_iter().filter(|c| !add.contains(c)).collect();
-        }
-        with_store(st, move |s| s.set_series_categories(&[id], &add, &remove)).await?;
-        Ok(MangaPayload { client_mutation_id: input.client_mutation_id, manga: manga(st, id).await? })
-    }
-
-    async fn update_chapter(&self, ctx: &Context<'_>, input: UpdateChapterInput) -> Gql<UpdateChapterPayload> {
-        let st = state(ctx)?;
-        patch_chapter(st, input.id, input.patch).await?;
-        Ok(UpdateChapterPayload { client_mutation_id: input.client_mutation_id, chapter: chapter(st, input.id).await? })
-    }
-
-    async fn update_chapters(&self, ctx: &Context<'_>, input: UpdateChaptersInput) -> Gql<UpdateChaptersPayload> {
-        let st = state(ctx)?;
-        let mut done = Vec::with_capacity(input.ids.len());
-        for id in input.ids {
-            patch_chapter(st, id, input.patch).await?;
-            done.push(chapter(st, id).await?);
-        }
-        Ok(UpdateChaptersPayload { client_mutation_id: input.client_mutation_id, chapters: done })
-    }
-
-    /// The addresses of a chapter's pages: by the chapter's id, which stays when the series gains chapters (clients
-    /// keep these).
-    async fn fetch_chapter_pages(&self, ctx: &Context<'_>, input: FetchChapterPagesInput) -> Gql<FetchChapterPagesPayload> {
-        let (st, id) = (state(ctx)?, input.chapter_id);
-        let Json(list) = api::pages(State(st.clone()), Path(id)).await?;
-        let count = list["count"].as_u64().unwrap_or(0);
-        Ok(FetchChapterPagesPayload {
-            client_mutation_id: input.client_mutation_id,
-            pages: (0..count).map(|n| format!("/api/chapters/{id}/pages/{n}")).collect(),
-            chapter: chapter(st, id).await?,
-        })
-    }
-
-    async fn enqueue_chapter_downloads(&self, ctx: &Context<'_>, input: ChapterDownloadsInput) -> Gql<DownloadsPayload> {
-        enqueue(state(ctx)?, input.ids, input.client_mutation_id).await
-    }
-
-    async fn enqueue_chapter_download(&self, ctx: &Context<'_>, input: ChapterDownloadInput) -> Gql<DownloadsPayload> {
-        enqueue(state(ctx)?, vec![input.id], input.client_mutation_id).await
-    }
-
-    async fn dequeue_chapter_downloads(&self, ctx: &Context<'_>, input: ChapterDownloadsInput) -> Gql<DownloadsPayload> {
-        dequeue(state(ctx)?, input.ids, input.client_mutation_id).await
-    }
-
-    async fn dequeue_chapter_download(&self, ctx: &Context<'_>, input: ChapterDownloadInput) -> Gql<DownloadsPayload> {
-        dequeue(state(ctx)?, vec![input.id], input.client_mutation_id).await
-    }
-
-    async fn start_downloader(&self, ctx: &Context<'_>, input: Option<BareInput>) -> Gql<DownloadsPayload> {
-        pause(state(ctx)?, false, input).await
-    }
-
-    async fn stop_downloader(&self, ctx: &Context<'_>, input: Option<BareInput>) -> Gql<DownloadsPayload> {
-        pause(state(ctx)?, true, input).await
-    }
-
-    /// Starts a library update; one that is running already is as good.
-    async fn update_library(&self, ctx: &Context<'_>, input: Option<BareInput>) -> Gql<BarePayload> {
-        let st = state(ctx)?;
-        if !st.updates.is_running() {
-            let _ = updates::run(State(st.clone()), None).await?;
-        }
-        Ok(BarePayload { client_mutation_id: input.unwrap_or_default().client_mutation_id })
-    }
-}
+#[derive(MergedObject, Default)]
+struct Mutation(
+    library::LibraryMutation,
+    sources::SourceMutation,
+    meta::GlobalMetaMutation,
+    meta::CategoryMetaMutation,
+    meta::ChapterMetaMutation,
+    meta::MangaMetaMutation,
+    meta::SourceMetaMutation,
+    settings::SettingsMutation,
+    backup::BackupMutation,
+    absent::AbsentMutation,
+);
 
 #[cfg(test)]
 mod tests {
@@ -1161,5 +648,382 @@ mod tests {
         assert_eq!(gone["errors"][0]["message"], "Source not installed: 9007199254740993");
         let gone = raw(&f.state, FETCH, json!({ "source": "5", "type": "POPULAR", "page": 1 })).await;
         assert_eq!(gone["errors"][0]["message"], "Source not installed: 5");
+    }
+
+    // ---- Mihon, and the rest of what Suwayomi has
+
+    const EXTENSION: &str = include_str!("../tests/suwayomi/extension.graphql");
+    const MIHON: &str = include_str!("../tests/suwayomi/mihon.graphql");
+
+    /// One operation of a client's own document, asked as whoever `headers` say.
+    async fn operation(st: &AppState, document: &str, name: &str, variables: Value, headers: &[(&str, &str)]) -> Value {
+        // Clients send only the operation and its fragments; so does this.
+        let doc = async_graphql::parser::parse_query(document).expect("document");
+        assert!(doc.operations.iter().any(|(n, _)| n.is_some_and(|n| n == name)), "{name} is not in the document");
+        let mut parts = Vec::new();
+        let starts: Vec<usize> = ["query ", "mutation ", "fragment "]
+            .iter()
+            .flat_map(|k| document.match_indices(k).map(|(i, _)| i))
+            .filter(|&i| i == 0 || document.as_bytes()[i - 1] == b'\n')
+            .collect();
+        for &s in &starts {
+            let end = starts.iter().copied().filter(|&e| e > s).min().unwrap_or(document.len());
+            parts.push(&document[s..end]);
+        }
+        let named = |p: &str, n: &str| p.split(|c: char| !c.is_alphanumeric()).nth(1) == Some(n);
+        let mut text = (*parts.iter().find(|p| named(p, name)).expect("operation")).to_owned();
+        while let Some(f) = parts.iter().find(|p| {
+            p.starts_with("fragment ") && !text.contains(**p) && {
+                let n = p.split_whitespace().nth(1).expect("name");
+                text.contains(&format!("...{n}"))
+            }
+        }) {
+            text.push_str(f);
+        }
+        let mut r = send("POST", "/api/graphql", &json!({ "query": text, "variables": variables }).to_string());
+        for (k, v) in headers {
+            r.headers_mut().insert(axum::http::HeaderName::try_from(*k).expect("name"), v.parse().expect("value"));
+        }
+        r.extensions_mut().insert(axum::extract::ConnectInfo(std::net::SocketAddr::from(([10, 89, 2, 1], 5000))));
+        let (s, b) = call(st, r).await;
+        assert_eq!(s, StatusCode::OK, "{name}");
+        jb(&b)
+    }
+
+    /// Every type, field, argument and enum value of Suwayomi's schema is here, spelled and typed the same.
+    #[test]
+    fn everything_suwayomi_has_is_here() {
+        use async_graphql::parser::types::{TypeKind, TypeSystemDefinition};
+        use std::collections::BTreeMap;
+        let read = |text: &str| -> BTreeMap<String, BTreeMap<String, String>> {
+            let doc = async_graphql::parser::parse_schema(text).expect("schema");
+            let mut out: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+            for d in doc.definitions {
+                let TypeSystemDefinition::Type(t) = d else { continue };
+                let (name, mut has) = (t.node.name.node.to_string(), BTreeMap::new());
+                match t.node.kind {
+                    TypeKind::Object(o) => {
+                        for f in o.fields {
+                            for a in &f.node.arguments {
+                                has.insert(format!("{}({})", f.node.name.node, a.node.name.node), a.node.ty.node.to_string());
+                            }
+                            has.insert(f.node.name.node.to_string(), f.node.ty.node.to_string());
+                        }
+                    }
+                    TypeKind::InputObject(o) => {
+                        has.extend(o.fields.into_iter().map(|f| (f.node.name.node.to_string(), f.node.ty.node.to_string())));
+                    }
+                    TypeKind::Enum(e) => has.extend(e.values.into_iter().map(|v| (v.node.value.node.to_string(), String::new()))),
+                    TypeKind::Union(u) => has.extend(u.members.into_iter().map(|m| (m.node.to_string(), String::new()))),
+                    TypeKind::Scalar => {}
+                    // Relay's plumbing, which every list has without being asked by that name.
+                    TypeKind::Interface(_) => continue,
+                }
+                out.insert(name, has);
+            }
+            out
+        };
+        let (theirs, ours) = (read(include_str!("../tests/suwayomi/schema.graphqls")), read(&super::SCHEMA.sdl()));
+        let mut missing = Vec::new();
+        for (name, has) in &theirs {
+            if name.starts_with("__") || name == "Node" || ["Int", "Float", "String", "Boolean"].contains(&name.as_str()) {
+                continue;
+            }
+            let Some(mine) = ours.get(name) else {
+                // Named in the schema, but no question leads to them.
+                if !["DownloadEdge", "DownloadNodeList", "PartialSettingsType"].contains(&name.as_str()) {
+                    missing.push(format!("type {name}"));
+                }
+                continue;
+            };
+            for (field, ty) in has {
+                match mine.get(field) {
+                    None => missing.push(format!("{name}.{field}: {ty}")),
+                    // An input may ask less, an answer may promise more.
+                    Some(t) if t.trim_end_matches('!') != ty.trim_end_matches('!') => {
+                        missing.push(format!("{name}.{field}: {ty}, not {t}"))
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+        assert!(missing.is_empty(), "{} missing:\n{}", missing.len(), missing.join("\n"));
+        assert!(theirs.len() > 300, "the whole schema was read");
+    }
+
+    #[tokio::test]
+    async fn mihons_extension_finds_opens_and_reads() {
+        let f = fixture().await;
+        let st = &f.state;
+        let ask = async |name: &str, v: Value| {
+            let mut r = operation(st, EXTENSION, name, v, &[]).await;
+            assert!(r.get("errors").is_none(), "{name}: {r}");
+            r["data"].take()
+        };
+        assert_eq!(ask("GetCategories", json!({})).await["categories"]["nodes"][0], json!({ "id": 0, "name": "Default" }));
+        let title = |t: &str| json!({ "filter": [{ "or": [{ "title": { "likeInsensitive": format!("%{t}%") } }] }] });
+        let hits = ask("SearchManga", title("ALPH")).await["mangas"]["nodes"].take();
+        assert_eq!(
+            (hits.as_array().map(Vec::len), &hits[0]["title"], &hits[0]["chapters"]["totalCount"]),
+            (Some(1), &json!("Alpha"), &json!(2))
+        );
+        assert_eq!(ask("SearchManga", title("nothing")).await["mangas"]["nodes"], json!([]));
+        let id = hits[0]["id"].clone();
+        let v = json!({ "mangaId": id, "getManga": true, "getChapters": true });
+        let d = ask("GetMangaAndChaptersData", v).await;
+        // Newest first, as an app lists them.
+        assert_eq!((&d["manga"]["title"], &d["chapters"]["nodes"][0]["sourceOrder"]), (&json!("Alpha"), &json!(2)));
+        let c = ask("GetChapterId", json!({ "mangaId": id, "chapterSourceorder": 2 })).await["chapters"]["nodes"].take();
+        assert_eq!(c, json!([{ "id": d["chapters"]["nodes"][0]["id"] }]));
+        let pages = ask("GetPages", json!({ "chapterId": c[0]["id"] })).await["fetchChapterPages"]["pages"].take();
+        assert_eq!(get(st, pages[0].as_str().expect("page")).await, (StatusCode::OK, "Chapter 2.cbz/1.jpg".into()));
+        let d = ask("FetchMangaAndChapters", json!({ "mangaId": id, "fetchManga": true, "fetchChapters": true })).await;
+        assert_eq!(d["fetchMangaAndChapters"]["chapters"].as_array().map(Vec::len), Some(2));
+    }
+
+    #[tokio::test]
+    async fn mihons_tracker_brings_progress_back() {
+        let f = fixture().await;
+        let (id, c) = online(&f.state);
+        let ask = async |name: &str, v: Value| {
+            let mut r = operation(&f.state, MIHON, name, v, &[]).await;
+            assert!(r.get("errors").is_none(), "{name}: {r}");
+            r["data"].take()
+        };
+        assert_eq!(ask("SuwayomiGetManga", json!({ "mangaId": id })).await["manga"]["latestReadChapter"], Value::Null);
+        let up_to = ask("SuwayomiGetMangaUnreadChapters", json!({ "mangaId": id, "chapterNumber": 2.0 })).await;
+        assert_eq!(up_to["chapters"]["nodes"], json!([{ "id": c[0], "chapterNumber": 1.0 }, { "id": c[1], "chapterNumber": 2.0 }]));
+        ask("SuwayomiMarkChaptersRead", json!({ "chapters": [c[0]] })).await;
+        ask("SuwayomiMarkAndDeleteChapters", json!({ "chapters": [c[1]] })).await;
+        ask("SuwayomiUpdateMangaProgress", json!({ "mangaId": id })).await;
+        let m = ask("SuwayomiGetManga", json!({ "mangaId": id })).await["manga"].take();
+        assert_eq!((&m["latestReadChapter"]["chapterNumber"], &m["unreadCount"]), (&json!(2.0), &json!(1)));
+    }
+
+    #[tokio::test]
+    async fn a_guest_reads_in_mihon_and_nothing_more() {
+        let mut f = fixture().await;
+        let (id, c) = {
+            let mut s = f.state.store.lock().expect("s");
+            let id = s.library(0).expect("library")[0].id;
+            let c: Vec<i64> = s.chapters(id).expect("chapters").iter().map(|c| c.id).collect();
+            s.set_read(&[c[0]], true).expect("read");
+            s.set_bookmarked(c[0], true).expect("bookmark");
+            s.set_setting("meta/manga/1/app", "the owner's").expect("meta");
+            (id, c)
+        };
+        let proxy = crate::auth::Proxy {
+            trusted: vec!["10.89.2.1".parse().expect("address")],
+            full: vec!["tankobon".into()],
+            read: vec!["tankobon-guest".into()],
+        };
+        f.state.auth = crate::auth::Auth::Proxy(proxy).into();
+        let bo = [("remote-user", "bo"), ("remote-groups", "tankobon-guest")];
+        let ask = async |doc: &str, name: &str, v: Value| operation(&f.state, doc, name, v, &bo).await;
+
+        let r = ask(EXTENSION, "GetMangaAndChaptersData", json!({ "mangaId": id, "getManga": true, "getChapters": true })).await;
+        assert_eq!(
+            (r.get("errors"), &r["data"]["manga"]["latestReadChapter"], &r["data"]["manga"]["unreadCount"]),
+            (None, &Value::Null, &json!(0))
+        );
+        for (name, v) in [
+            ("GetCategories", json!({})),
+            ("SearchManga", json!({ "filter": [] })),
+            ("FetchMangaAndChapters", json!({ "mangaId": id, "fetchManga": true, "fetchChapters": true })),
+            ("GetChapterId", json!({ "mangaId": id, "chapterSourceorder": 1 })),
+            ("GetPages", json!({ "chapterId": c[0] })),
+        ] {
+            let r = ask(EXTENSION, name, v).await;
+            assert!(r.get("errors").is_none(), "{name}: {r}");
+        }
+        // Not which chapters the owner read, however it is asked.
+        for q in [
+            "chapters(condition: {isRead: true}) { nodes { id } }",
+            "chapters(filter: {isBookmarked: {equalTo: true}}) { nodes { id } }",
+            "chapters(filter: {or: [{lastReadAt: {greaterThan: \"0\"}}, {lastPageRead: {greaterThan: 0}}]}) { nodes { id } }",
+        ] {
+            let r = ask(&format!("query Q {{ {q} }}"), "Q", json!({})).await;
+            assert_eq!(r["data"]["chapters"]["nodes"], json!([]), "{q}: {r}");
+        }
+        let r = ask(
+            "query Q { mangas { nodes { user { unreadCount bookmarkCount } meta { key } chapters { nodes { isRead lastReadAt } } } } }",
+            "Q",
+            json!({}),
+        )
+        .await;
+        let m = &r["data"]["mangas"]["nodes"][0];
+        assert_eq!((&m["user"], &m["meta"]), (&json!({ "unreadCount": 0, "bookmarkCount": 0 }), &json!([])));
+        assert!(m["chapters"]["nodes"].as_array().expect("chapters").iter().all(|c| c["isRead"] == false && c["lastReadAt"] == "0"));
+
+        // Changes, by whatever name they are asked for.
+        let r = ask(MIHON, "SuwayomiMarkChaptersRead", json!({ "chapters": [c[1]] })).await;
+        assert_eq!(r["errors"][0]["message"], "Your account can read here, not change things.");
+        let r =
+            ask("mutation M { fetchManga: updateChapter(input: {id: 1, patch: {isRead: true}}) { chapter { id } } }", "M", json!({})).await;
+        assert!(r["errors"][0]["message"].as_str().is_some_and(|m| m.starts_with("Your account")), "{r}");
+        let r = ask("query Q { sources { nodes { preferences { __typename } } } }", "Q", json!({})).await;
+        assert!(r.get("errors").is_some());
+        assert!(!f.state.store.lock().expect("s").chapters(id).expect("chapters")[1].read);
+    }
+
+    /// Everything at the top that is not on the list, refused to a guest: what is added later too.
+    #[tokio::test]
+    async fn a_guest_is_refused_all_that_is_not_listed() {
+        use async_graphql::parser::types::{TypeKind, TypeSystemDefinition};
+        let f = fixture().await;
+        let here = super::Here { app: f.state.clone(), access: crate::auth::Access::Read };
+        let doc = async_graphql::parser::parse_schema(super::SCHEMA.sdl()).expect("schema");
+        let mut n = 0;
+        for d in doc.definitions {
+            let TypeSystemDefinition::Type(t) = d else { continue };
+            let TypeKind::Object(o) = t.node.kind else { continue };
+            let root = t.node.name.node.as_str();
+            if root != "Query" && root != "Mutation" {
+                continue;
+            }
+            for field in o.fields {
+                let name = field.node.name.node.as_str();
+                let args: Vec<&async_graphql::parser::types::InputValueDefinition> = field.node.arguments.iter().map(|a| &a.node).collect();
+                // Those that need nothing given can be asked for as they are; the others are looked up on the list only.
+                if super::MAY_ASK.contains(&name) || args.iter().any(|a| !a.ty.node.nullable) {
+                    continue;
+                }
+                let q = format!("{} {{ {name} {{ __typename }} }}", root.to_lowercase());
+                let r = super::SCHEMA.execute(async_graphql::Request::new(&q).data(here.clone())).await;
+                assert!(r.errors.iter().any(|e| e.message.starts_with("Your account")), "{q}: {r:?}");
+                n += 1;
+            }
+        }
+        assert!(n >= 15, "{n}");
+        let r = super::SCHEMA.execute("{ mangas { totalCount } }").await;
+        assert!(r.is_err(), "nobody said who is asking");
+    }
+
+    /// What would run out of stack is refused before it is read, and the deepest that is let through is answered.
+    #[tokio::test]
+    async fn nesting_has_an_end() {
+        let f = fixture().await;
+        let filter = |n: usize| (0..n).fold(json!({ "title": { "includes": "Alph" } }), |f, _| json!({ "or": [f] }));
+        let q = "query($f: MangaFilterInput) { mangas(filter: $f) { totalCount } }";
+        assert_eq!(ask(&f.state, q, json!({ "f": filter(11) })).await["mangas"]["totalCount"], 1);
+        assert_eq!(raw(&f.state, q, json!({ "f": filter(40) })).await["errors"][0]["message"], "The question is nested too deep.");
+        for open in ["[", "{a:", "{a(b:[", "\"\\\"\" ["] {
+            let r = raw(&f.state, &format!("{{ mangas(filter: {}", open.repeat(20_000)), json!({})).await;
+            assert_eq!(r["errors"][0]["message"], "The question is nested too deep.", "{open}");
+        }
+        assert_eq!(super::nesting("{ a(b: \"[[[\", c: \"\"\"{{ \\\"\"\" {{\"\"\") # ((((\n { d } }"), 2);
+    }
+
+    #[tokio::test]
+    async fn categories_and_kept_texts() {
+        let f = fixture().await;
+        let st = &f.state;
+        let (id, _) = online(st);
+        let make = "mutation($n: String!) { createCategory(input: {name: $n, order: 1, includeInUpdate: EXCLUDE}) { category { id order includeInUpdate } } }";
+        let a = ask(st, make, json!({ "n": "A" })).await["createCategory"]["category"]["id"].clone();
+        let b = ask(st, make, json!({ "n": "B" })).await["createCategory"]["category"].take();
+        assert_eq!((&b["order"], &b["includeInUpdate"]), (&json!(1), &json!("EXCLUDE")));
+        let order = "mutation($id: Int!) { updateCategoryOrder(input: {id: $id, position: 1}) { categories { name } } }";
+        let names = ask(st, order, json!({ "id": a })).await["updateCategoryOrder"]["categories"].take();
+        assert_eq!(names, json!([{ "name": "Default" }, { "name": "A" }, { "name": "B" }]));
+        ask(st, "mutation($id: Int!, $c: Int!) { updateMangasCategories(input: {ids: [$id], patch: {addToCategories: [$c]}}) { mangas { id } } }", json!({ "id": id, "c": a })).await;
+        let find = "query($c: Int!) { mangas(filter: {categoryId: {equalTo: $c}}) { totalCount edges { cursor node { id } } } }";
+        assert_eq!(
+            ask(st, find, json!({ "c": a })).await["mangas"],
+            json!({ "totalCount": 1, "edges": [{ "cursor": "0", "node": { "id": id } }] })
+        );
+        let gone = ask(
+            st,
+            "mutation($c: Int!) { deleteCategory(input: {categoryId: $c}) { category { name } mangas { id } } }",
+            json!({ "c": a }),
+        )
+        .await;
+        assert_eq!(gone["deleteCategory"], json!({ "category": { "name": "A" }, "mangas": [{ "id": id }] }));
+
+        let set = "mutation($id: Int!, $k: String!) { setMangaMeta(input: {meta: {mangaId: $id, key: $k, value: \"x\"}}) { meta { key manga { id } } } }";
+        for k in ["app/a", "app/b", "other_%"] {
+            ask(st, set, json!({ "id": id, "k": k })).await;
+        }
+        let drop = "mutation($id: Int!) { deleteMangaMetas(input: {items: [{mangaIds: [$id], prefixes: [\"app/\"]}]}) { metas { key } mangas { meta { key value } } } }";
+        let r = ask(st, drop, json!({ "id": id })).await["deleteMangaMetas"].take();
+        assert_eq!(
+            r,
+            json!({ "metas": [{ "key": "app/a" }, { "key": "app/b" }], "mangas": [{ "meta": [{ "key": "other_%", "value": "x" }] }] })
+        );
+        ask(st, "mutation { setGlobalMeta(input: {meta: {key: \"g\", value: \"1\"}}) { meta { key } } }", json!({})).await;
+        assert_eq!(ask(st, "{ metas { nodes { key value } } }", json!({})).await["metas"]["nodes"], json!([{ "key": "g", "value": "1" }]));
+        assert!(raw(st, set, json!({ "id": 999, "k": "k" })).await.get("errors").is_some());
+    }
+
+    #[tokio::test]
+    async fn settings_that_are_here_change_and_others_say_so() {
+        let f = fixture().await;
+        let set = "mutation($s: PartialSettingsTypeInput!) { setSettings(input: {settings: $s}) { settings { globalUpdateInterval excludeCompleted } } }";
+        let r = ask(&f.state, set, json!({ "s": { "globalUpdateInterval": 12.0, "excludeCompleted": false, "socksProxyEnabled": false } }))
+            .await;
+        assert_eq!(r["setSettings"]["settings"], json!({ "globalUpdateInterval": 12.0, "excludeCompleted": false }));
+        let r = raw(&f.state, set, json!({ "s": { "excludeCompleted": true, "socksProxyEnabled": true } })).await;
+        assert_eq!(r["errors"][0]["message"], "tankobon has no such setting: socksProxyEnabled");
+        let r =
+            ask(&f.state, "mutation { resetSettings(input: {}) { settings { excludeCompleted globalUpdateInterval } } }", json!({})).await;
+        assert_eq!(r["resetSettings"]["settings"], json!({ "excludeCompleted": true, "globalUpdateInterval": 24.0 }));
+    }
+
+    #[tokio::test]
+    async fn a_backup_goes_out_and_comes_back() {
+        let f = fixture().await;
+        let (id, c) = online(&f.state);
+        ask(&f.state, MARK, json!({ "id": c[0], "page": 9, "read": true })).await;
+        let url = ask(&f.state, "mutation { createBackup { url } }", json!({})).await["createBackup"]["url"].take();
+        let file = call(&f.state, send("GET", url.as_str().expect("url"), "")).await;
+        assert_eq!(file.0, StatusCode::OK);
+
+        let other = fixture().await;
+        let mut body = Vec::new();
+        let q = json!({ "query": "mutation($b: Upload!) { restoreBackup(input: {backup: $b}) { id status { state totalManga } } }", "variables": { "b": null } });
+        for (name, value) in [("operations", q.to_string()), ("map", json!({ "0": ["variables.b"] }).to_string())] {
+            body.extend(format!("--X\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n").bytes());
+        }
+        body.extend(
+            b"--X\r\nContent-Disposition: form-data; name=\"0\"; filename=\"b.tachibk\"\r\nContent-Type: application/octet-stream\r\n\r\n",
+        );
+        body.extend(&file.1);
+        body.extend(b"\r\n--X--\r\n");
+        let r = axum::http::Request::post("/api/graphql").header("content-type", "multipart/form-data; boundary=X");
+        let (s, b) = call(&other.state, r.body(axum::body::Body::from(body)).expect("request")).await;
+        assert_eq!(s, StatusCode::OK);
+        let r = jb(&b);
+        assert_eq!(r["data"]["restoreBackup"]["status"], json!({ "state": "SUCCESS", "totalManga": 2 }), "{r}");
+        let blue = "{ mangas(condition: {title: \"Blue\"}) { nodes { unreadCount lastReadChapter { name lastPageRead } } } }";
+        assert_eq!(
+            ask(&other.state, blue, json!({})).await["mangas"]["nodes"],
+            json!([{ "unreadCount": 2, "lastReadChapter": { "name": "Chapter 1", "lastPageRead": 9 } }])
+        );
+        let _ = id;
+    }
+
+    #[tokio::test]
+    async fn the_queue_is_followed_as_it_changes() {
+        use futures_util::StreamExt;
+        let f = fixture().await;
+        let (_, c) = online(&f.state);
+        let here = super::Here { app: f.state.clone(), access: crate::auth::Access::Full };
+        let q = "subscription { downloadStatusChanged(input: {maxUpdates: 1}) { initial { position } omittedUpdates updates { type download { chapter { id } } } } }";
+        let mut s = std::pin::pin!(super::SCHEMA.execute_stream(async_graphql::Request::new(q).data(here)));
+        let mut next = async || {
+            let r = tokio::time::timeout(std::time::Duration::from_secs(5), s.next()).await.expect("in time").expect("an answer");
+            assert!(r.errors.is_empty(), "{:?}", r.errors);
+            r.data.into_json().expect("json")["downloadStatusChanged"].take()
+        };
+        assert_eq!(next().await, json!({ "initial": [], "omittedUpdates": false, "updates": [] }));
+        ask(&f.state, ENQUEUE, json!({ "ids": [c[0], c[1]] })).await;
+        let u = next().await;
+        assert_eq!((&u["initial"], &u["omittedUpdates"], &u["updates"][0]["type"]), (&Value::Null, &json!(true), &json!("QUEUED")));
+        let to = "mutation($id: Int!) { reorderChapterDownload(input: {chapterId: $id, to: 0}) { downloadStatus { queue { chapter { id } } } } }";
+        let q = ask(&f.state, to, json!({ "id": c[1] })).await["reorderChapterDownload"]["downloadStatus"]["queue"].take();
+        assert_eq!(q, json!([{ "chapter": { "id": c[1] } }, { "chapter": { "id": c[0] } }]));
+        assert_eq!(next().await["updates"][0]["type"], "POSITION");
+        ask(&f.state, "mutation { clearDownloader(input: {}) { clientMutationId } }", json!({})).await;
+        assert_eq!(next().await["updates"][0]["type"], "DEQUEUED");
     }
 }

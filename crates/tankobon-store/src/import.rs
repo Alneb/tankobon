@@ -50,6 +50,56 @@ pub struct ImportReport {
 }
 
 impl Store {
+    /// The library as [`Store::import`] takes it: the categories in order, and every series with its chapters.
+    pub fn export(&self) -> Result<(Vec<String>, Vec<ImportSeries>), StoreError> {
+        let categories: Vec<_> = self.categories()?;
+        let mut of = self.conn.prepare("SELECT thumbnail_url FROM series WHERE id = ?1")?;
+        let mut chapters = self.conn.prepare(
+            "SELECT url, name, scanlator, number, volume, number_label, uploaded_at, fetched_at, read, bookmarked, last_page, last_read_at,
+                    read_seconds
+             FROM chapters WHERE series_id = ?1 ORDER BY source_order, id",
+        )?;
+        let want = crate::SeriesWant { in_library: Some(true), ..Default::default() };
+        let mut out = Vec::new();
+        for s in self.series_rows(&want)? {
+            let rows = chapters.query_map([s.id], |r| {
+                Ok(ImportChapter {
+                    url: r.get(0)?,
+                    name: r.get(1)?,
+                    scanlator: r.get(2)?,
+                    number: r.get(3)?,
+                    volume: r.get(4)?,
+                    label: r.get(5)?,
+                    uploaded_at: r.get(6)?,
+                    fetched_at: r.get(7)?,
+                    read: r.get(8)?,
+                    bookmarked: r.get(9)?,
+                    last_page: r.get(10)?,
+                    last_read_at: r.get(11)?,
+                    read_seconds: r.get(12)?,
+                })
+            })?;
+            out.push(ImportSeries {
+                source: s.source,
+                added_at: s.added_at,
+                categories: categories.iter().filter(|c| s.categories.contains(&c.id)).map(|c| c.name.clone()).collect(),
+                chapters: rows.collect::<Result<_, _>>()?,
+                details: RemoteSeriesIn {
+                    url: s.url,
+                    title: s.title,
+                    author: s.author,
+                    artist: s.artist,
+                    description: s.description,
+                    genres: s.genres.join(", "),
+                    status: s.status,
+                    thumbnail_url: of.query_row([s.id], |r| r.get(0))?,
+                    ..Default::default()
+                },
+            });
+        }
+        Ok((categories.into_iter().map(|c| c.name).collect(), out))
+    }
+
     /// Imports `series`, creating `categories` (in this order) where they are missing. With `dry_run` everything is
     /// worked out and nothing kept.
     pub fn import(&mut self, categories: &[String], series: &[ImportSeries], now: i64, dry_run: bool) -> Result<ImportReport, StoreError> {

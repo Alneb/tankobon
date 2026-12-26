@@ -125,7 +125,8 @@ impl Auth {
 /// What reading only may ask of the API. Everything else there is refused, so a new route starts out closed.
 fn may_read(method: &Method, path: &str) -> bool {
     if !matches!(*method, Method::GET | Method::HEAD) {
-        return false;
+        // Suwayomi's API asks everything by POST; what a guest may ask there: `suwayomi::MAY_ASK`.
+        return *method == Method::POST && path == "/api/graphql";
     }
     let Some(api) = path.strip_prefix("/api/") else {
         // The web app itself.
@@ -138,6 +139,10 @@ fn may_read(method: &Method, path: &str) -> bool {
             | ["series", _, "cover"]
             | ["chapters", _, "pages" | "file"]
             | ["chapters", _, "pages", _]
+            | ["v1", "settings", "about"]
+            | ["v1", "manga", _, "thumbnail"]
+            | ["v1", "manga", _, "chapter", _, "page", _]
+            | ["v1", "chapter", _, "download"]
     )
 }
 
@@ -262,8 +267,9 @@ mod tests {
             ("GET", "/api/history".into()),
             ("GET", "/api/extensions".into()),
             ("GET", "/api/events".into()),
-            ("GET", "/api/v1/settings/about".into()),
-            ("POST", "/api/graphql".into()),
+            // The live part of Suwayomi's API, and its backups.
+            ("GET", "/api/graphql".into()),
+            ("GET", "/api/v1/backup/export/file".into()),
             ("POST", "/api/library/scan".into()),
             ("POST", format!("/api/series/{series}/shares")),
             ("PUT", format!("/api/chapters/{chapter}/progress")),

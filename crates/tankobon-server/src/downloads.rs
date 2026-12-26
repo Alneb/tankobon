@@ -445,7 +445,7 @@ pub async fn pause(State(st): State<AppState>, Json(b): Json<Pause>) -> StatusCo
 
 #[derive(Deserialize)]
 pub struct Files {
-    chapters: Vec<i64>,
+    pub(crate) chapters: Vec<i64>,
 }
 
 /// `DELETE /api/downloads/files`: deletes downloaded chapters' files (they can still be read online).

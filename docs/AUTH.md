@@ -23,7 +23,8 @@ The proxy must overwrite both headers, also with nothing in them when nobody is 
 - Library, Updates, a series, its chapters, and downloading a chapter's file. The list is `may_read` in `auth.rs`; every other
   address of the API is refused, so a new one starts out closed.
 - Where they are in a chapter stays in their browser. The owner's read marks, bookmarks and history are not sent to them.
-- Suwayomi's API is closed to them: its apps write where you are to the server, and there is one reader there.
+- Suwayomi's API is open to them for the library and reading, so Mihon works. How far you are, your bookmarks, a source's
+  settings and every change stay closed: the app keeps their own place itself.
 - Reading an online chapter that is not downloaded starts the extension helper, as for the owner.
 
 ## Open to everyone

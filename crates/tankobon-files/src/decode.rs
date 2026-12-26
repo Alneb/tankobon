@@ -258,6 +258,13 @@ impl DecodeCache {
         Some((self.get(&self.dir.join(made))?, i64::try_from(at).ok()?))
     }
 
+    /// Forgets everything kept.
+    pub fn clear(&self) {
+        for e in std::fs::read_dir(&self.dir).into_iter().flatten().flatten() {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+
     /// Stores atomically (write, then rename), and now and then trims the cache back under its size.
     pub fn put(&self, path: &Path, bytes: &[u8]) {
         let tmp = path.with_extension("part");

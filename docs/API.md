@@ -150,15 +150,26 @@ Events: `prepare` (progress), `prepare-jobs` (the queue changed).
 
 ## Suwayomi's API
 
-For apps made for Suwayomi (`crates/tankobon-server/src/suwayomi.rs`). It covers what the apps tried so far ask for, not the
-whole schema; introspection shows what there is.
+For apps made for Suwayomi, such as Mihon with the Suwayomi extension (`crates/tankobon-server/src/suwayomi.rs`). It has every
+type, field, argument and value of Suwayomi's own schema: a test holds the two against each other, and others ask what Mihon
+asks, word for word.
 
-- `POST /api/graphql`: queries `aboutServer`, `categories`, `category`, `sources`, `source`, `mangas`, `manga`, `chapters`,
-  `chapter`, `downloadStatus`; mutations `fetchSourceManga`, `fetchMangaAndChapters`, `updateManga` (library only),
-  `updateMangaCategories`, `updateChapter`, `updateChapters`, `fetchChapterPages`, `enqueueChapterDownload(s)`,
-  `dequeueChapterDownload(s)`, `startDownloader`, `stopDownloader`, `updateLibrary`.
+- `POST /api/graphql`: queries and mutations, in JSON; with a file (a backup, an extension) as `multipart/form-data`.
+- `GET /api/graphql`: subscriptions, over a WebSocket (`graphql-transport-ws` or `graphql-ws`). Refused to other sites' pages.
 - `GET /api/v1/manga/{id}/thumbnail`, `/api/v1/manga/{id}/chapter/{sourceOrder}/page/{n}`, `/api/v1/chapter/{id}/download`,
-  `/api/v1/settings/about`.
+  `/api/v1/backup/export/file`, `/api/v1/settings/about`.
 - 64-bit numbers are text. Source 0 is the library folder, category 0 ("Default") is having none, `sourceOrder` counts from 1.
-- Not there: subscriptions, `edges`, `filter` beyond `inLibrary` on chapters, meta values, settings, backups, extensions,
-  a source's own search filters.
+- A question may be 16 fields and 24 brackets deep.
+
+A guest may look through the library and read. For them no chapter is read or bookmarked and no kept text is shown, also when a
+filter asks for it. All else is refused, as is anything added later until it is put on the list (`MAY_ASK`).
+
+What Suwayomi has and tankobon does not is answered, so that no app breaks on it, but does nothing:
+
+- Trackers: there are none, and signing in to one is refused. Track in the app. Mihon's own tracker for Suwayomi, which brings
+  back what was read, does work.
+- Syncing with KOReader and SyncYomi: off.
+- `login` and `refreshToken`: refused; whatever stands in front signs people in ([Signing in](AUTH.md)). Set the app to Basic.
+- Updates of the server and the web UI: nothing new, ever; they are one program, updated by whoever installed it.
+- Settings: library updates, automatic downloads and repositories are tankobon's own. The others show as off, and changing one
+  is an error that names it.

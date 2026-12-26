@@ -52,14 +52,14 @@ const REPOS_KEY: &str = "extension_repos";
 
 /// The repositories in use: the list saved from the Repositories sheet, or, until one is saved, the defaults the
 /// installation gives (`TANKOBON_EXTENSION_REPOS`). tankobon itself names no repository.
-async fn repo_urls(st: &AppState) -> ApiResult<Vec<String>> {
+pub(crate) async fn repo_urls(st: &AppState) -> ApiResult<Vec<String>> {
     let raw = with_store(st, |s| s.setting(REPOS_KEY)).await?;
     Ok(raw.and_then(|r| serde_json::from_str(&r).ok()).unwrap_or_else(|| st.default_repos.as_ref().clone()))
 }
 
 #[derive(Deserialize)]
 pub struct Repos {
-    urls: Vec<String>,
+    pub(crate) urls: Vec<String>,
 }
 
 /// Sets the repository list. A URL must be an `index.pb` over https.
@@ -152,31 +152,35 @@ fn load_raw(cache: &std::path::Path, url: &str, refresh: bool) -> Result<Vec<u8>
     Ok(b)
 }
 
-#[derive(Serialize)]
-struct RepoSummary {
-    url: String,
-    name: Option<String>,
-    error: Option<String>,
+#[derive(Clone, Serialize)]
+pub(crate) struct RepoSummary {
+    pub(crate) url: String,
+    pub(crate) name: Option<String>,
+    pub(crate) error: Option<String>,
+    /// What the repository says about itself (its extensions are in [`Catalog::available`]).
+    #[serde(skip)]
+    pub(crate) about: tankobon_bridge::repo::Store,
 }
 
-struct Catalog {
-    repos: Vec<RepoSummary>,
+pub(crate) struct Catalog {
+    pub(crate) repos: Vec<RepoSummary>,
     /// (repo url, extension)
-    available: Vec<(String, RepoExtension)>,
+    pub(crate) available: Vec<(String, RepoExtension)>,
 }
 
-async fn catalog(st: &AppState, refresh: bool) -> ApiResult<Catalog> {
+pub(crate) async fn catalog(st: &AppState, refresh: bool) -> ApiResult<Catalog> {
     let urls = repo_urls(st).await?;
     let cache = st.repo_cache.clone();
     tokio::task::spawn_blocking(move || {
         let mut c = Catalog { repos: Vec::new(), available: Vec::new() };
         for url in urls {
             match load_repo(&cache, &url, refresh) {
-                Ok(s) => {
-                    c.repos.push(RepoSummary { url: url.clone(), name: Some(s.name), error: None });
-                    c.available.extend(s.extensions.into_iter().map(|e| (url.clone(), e)));
+                Ok(mut s) => {
+                    let extensions = std::mem::take(&mut s.extensions);
+                    c.repos.push(RepoSummary { url: url.clone(), name: Some(s.name.clone()), error: None, about: s });
+                    c.available.extend(extensions.into_iter().map(|e| (url.clone(), e)));
                 }
-                Err(e) => c.repos.push(RepoSummary { url, name: None, error: Some(e) }),
+                Err(e) => c.repos.push(RepoSummary { url, name: None, error: Some(e), about: Default::default() }),
             }
         }
         c
@@ -245,32 +249,42 @@ pub async fn install(State(st): State<AppState>, Path(pkg): Path<String>) -> Api
     .await
     .map_err(internal)?
     .map_err(bad_gateway)?;
+    let info = install_file(&st, &file, Some((repo, &ext))).await?;
+    Ok(Json(json!({ "extension": info.pkg, "version": info.version_name, "sources": info.sources.len() })))
+}
+
+/// Installs a downloaded (or sent) extension file and deletes it. `from`: the repository's word for what it is.
+pub(crate) async fn install_file(
+    st: &AppState,
+    file: &std::path::Path,
+    from: Option<(String, &RepoExtension)>,
+) -> ApiResult<ExtensionInfo> {
     let info: Result<ExtensionInfo, _> = st.bridge.call("install", json!({ "file": file.display().to_string() })).await;
-    let _ = std::fs::remove_file(&file);
+    let _ = std::fs::remove_file(file);
     let info = info?;
-    if info.pkg != pkg {
-        return Err(bad_gateway(format!("the repository's {pkg} is really {}", info.pkg)));
+    if let Some((_, ext)) = &from
+        && info.pkg != ext.pkg
+    {
+        return Err(bad_gateway(format!("the repository's {} is really {}", ext.pkg, info.pkg)));
     }
+    let (repo, ext) = from.unzip();
+    let pkg = info.pkg.clone();
     let row = InstalledExtension {
         pkg: info.pkg.clone(),
         name: info.name.clone(),
         version_code: info.version_code,
         version_name: info.version_name.clone(),
         lib: info.lib_version,
-        nsfw: info.nsfw || ext.nsfw(),
+        nsfw: info.nsfw || ext.is_some_and(RepoExtension::nsfw),
         jar: info.jar.clone(),
         class: info.class.clone(),
-        repo: Some(repo),
-        icon_url: Some(ext.icon_url.clone()),
+        repo,
+        icon_url: ext.map(|e| e.icon_url.clone()),
         installed_at: now(),
     };
-    let old = with_store(&st, {
-        let pkg = pkg.clone();
-        move |s| Ok(s.extension(&pkg)?.map(|e| e.jar))
-    })
-    .await?;
+    let old = with_store(st, move |s| Ok(s.extension(&pkg)?.map(|e| e.jar))).await?;
     let sources = info.sources.clone();
-    with_store(&st, move |s| {
+    with_store(st, move |s| {
         let list: Vec<NewSource<'_>> = sources
             .iter()
             .map(|x| NewSource {
@@ -290,7 +304,7 @@ pub async fn install(State(st): State<AppState>, Path(pkg): Path<String>) -> Api
     if let Some(old) = old.filter(|o| *o != info.jar) {
         let _ = std::fs::remove_file(st.bridge_data.join("extensions").join(old));
     }
-    Ok(Json(json!({ "extension": info.pkg, "version": info.version_name, "sources": info.sources.len() })))
+    Ok(info)
 }
 
 pub async fn uninstall(State(st): State<AppState>, Path(pkg): Path<String>) -> ApiResult<StatusCode> {

@@ -70,6 +70,8 @@ list of its own, the server's database is the one list of what is installed.
 | `popular`, `latest` | `ext, source, page` | `{mangas: [Manga], has_next_page}` |
 | `search` | `ext, source, page, query, filters?` | same |
 | `filters` | `ext, source` | the source's filter list (below) |
+| `preferences` | `ext, source` | the source's own settings, as it lists them: `{type, key, title, summary, enabled, visible, default, value, …}` with `type` one of `checkbox`, `switch`, `list`, `multi` (both with `entries, entry_values`), `text` |
+| `set_preference` | `ext, source, index, value` | the same list, after the change (a source may turn a value down) |
 | `update` | `ext, source, manga, details? (true), chapters? (true)` | `{manga: Manga, chapters: [Chapter]}`, one call: lib 1.6 sources refuse two updates of one series at once |
 | `pages` | `ext, source, chapter` | `[{index, url, image_url}]` |
 | `image` | `ext, source, page` | `{path, mime, size}`: a temp file the server streams and deletes |

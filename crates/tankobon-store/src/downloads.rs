@@ -246,6 +246,23 @@ impl Store {
         Ok(true)
     }
 
+    /// Moves a queued chapter to a place in the queue, counted from 0 (past the end is the end).
+    pub fn place_download(&mut self, chapter_id: i64, to: usize) -> Result<bool, StoreError> {
+        let tx = self.conn.transaction()?;
+        let mut ids: Vec<i64> = {
+            let mut st = tx.prepare("SELECT chapter_id FROM downloads ORDER BY position")?;
+            st.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?
+        };
+        let Some(from) = ids.iter().position(|&i| i == chapter_id) else { return Ok(false) };
+        ids.remove(from);
+        ids.insert(to.min(ids.len()), chapter_id);
+        for (i, id) in ids.iter().enumerate() {
+            tx.execute("UPDATE downloads SET position = ?2 WHERE chapter_id = ?1", params![id, i as i64 + 1])?;
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
     /// The files of downloaded chapters of online series among `chapters` (the library folder's own are not deleted
     /// from here).
     pub fn downloaded_files(&self, chapters: &[i64]) -> Result<Vec<DownloadedFile>, StoreError> {

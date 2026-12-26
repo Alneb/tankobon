@@ -1,0 +1,108 @@
+# What Mihon's Suwayomi extension asks (github.com/Suwayomi/tachiyomi-extension, Apache-2.0), word for word.
+fragment CategoryFragment on CategoryType {
+    id
+    name
+}
+
+query GetCategories {
+    categories(order: { by: ORDER }) {
+        nodes {
+            ...CategoryFragment
+        }
+    }
+}
+fragment ChapterFragment on ChapterType {
+    id
+    url
+    chapterNumber
+    name
+    uploadDate
+    scanlator
+    sourceOrder
+    mangaId
+}
+
+
+query GetChapterId($mangaId: Int!, $chapterSourceorder: Int!) {
+    chapters(condition: {mangaId: $mangaId, sourceOrder: $chapterSourceorder}) {
+        nodes {
+            id
+        }
+    }
+}
+
+mutation GetPages($chapterId: Int!) {
+    fetchChapterPages(input: {chapterId: $chapterId}) {
+        pages
+    }
+}
+
+fragment MangaFragment on MangaType {
+    artist
+    author
+    description
+    id
+    status
+    thumbnailUrl
+    title
+    url
+    genre
+    inLibraryAt
+    chapters {
+        totalCount
+    }
+    latestUploadedChapter {
+        uploadDate
+    }
+    latestFetchedChapter {
+        fetchedAt
+    }
+    latestReadChapter {
+        lastReadAt
+    }
+    unreadCount
+    downloadCount
+    source {
+        displayName
+    }
+    realUrl
+}
+
+mutation FetchMangaAndChapters($mangaId: Int!, $fetchManga: Boolean!, $fetchChapters: Boolean!) {
+    fetchMangaAndChapters(input: {id: $mangaId, fetchManga: $fetchManga, fetchChapters: $fetchChapters}) {
+        manga @include(if: $fetchManga) {
+            ...MangaFragment
+        }
+        chapters @include(if: $fetchChapters) {
+            ...ChapterFragment
+        }
+    }
+}
+
+query GetMangaAndChaptersData($mangaId: Int!, $getManga: Boolean!, $getChapters: Boolean!) {
+    manga(id: $mangaId) @include(if: $getManga) {
+        ...MangaFragment
+    }
+    chapters(
+        condition: {mangaId: $mangaId},
+        order: { by: SOURCE_ORDER, byType: DESC }
+    ) @include(if: $getChapters) {
+        nodes {
+            ...ChapterFragment
+        }
+    }
+}
+
+query SearchManga($filter: [MangaFilterInput!]) {
+    mangas(
+        condition: {inLibrary: true},
+        filter: {
+            and: $filter
+        }
+    ) {
+        nodes {
+            ...MangaFragment
+        }
+    }
+}
+

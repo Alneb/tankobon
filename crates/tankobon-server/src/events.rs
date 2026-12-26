@@ -21,6 +21,10 @@ impl Default for Events {
 }
 
 impl Events {
+    pub(crate) fn listen(&self) -> broadcast::Receiver<String> {
+        self.0.subscribe()
+    }
+
     /// Tells every open stream; nobody listening is fine.
     pub fn send(&self, kind: &str, body: &Value) {
         let _ = self.0.send(format!("{kind}\n{body}"));
@@ -28,7 +32,7 @@ impl Events {
 }
 
 pub async fn stream(State(st): State<AppState>) -> Sse<impl futures_util::Stream<Item = Result<Event, std::convert::Infallible>>> {
-    let rx = st.events.0.subscribe();
+    let rx = st.events.listen();
     let stream = futures_util::stream::unfold((rx, Vec::<Event>::new()), |(mut rx, mut pending)| async move {
         if let Some(ev) = pending.pop() {
             return Some((Ok(ev), (rx, pending)));

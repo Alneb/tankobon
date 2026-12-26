@@ -1,0 +1,102 @@
+# What Mihon's own tracker for Suwayomi asks (github.com/mihonapp/mihon, Apache-2.0), word for word.
+fragment MangaFragment on MangaType {
+  description
+  id
+  status
+  thumbnailUrl
+  title
+  url
+  chapters {
+    totalCount
+  }
+  latestReadChapter {
+    chapterNumber
+  }
+  unreadCount
+}
+query SuwayomiGetManga(
+  $mangaId: Int!,
+) {
+  manga(
+    id: $mangaId,
+  ) {
+    ...MangaFragment
+  }
+}
+query SuwayomiGetMangaUnreadChapters(
+  $mangaId: Int!,
+  $chapterNumber: Float!,
+) {
+  chapters(
+    condition: {
+      mangaId: $mangaId,
+      isRead: false,
+    },
+    filter: {
+      and: [
+        {
+          chapterNumber: {
+            lessThanOrEqualTo: $chapterNumber
+          }
+        },
+        {
+          chapterNumber: {
+            greaterThan: 0
+          }
+        },
+      ]
+    },
+  ){
+    nodes {
+      id
+      chapterNumber
+    }
+  }
+}
+mutation SuwayomiMarkChaptersRead(
+  $chapters: [Int!]!,
+) {
+  updateChapters(
+    input: {
+      ids: $chapters,
+      patch: {
+        isRead: true,
+      },
+    },
+  ) {
+    __typename
+  }
+}
+mutation SuwayomiMarkAndDeleteChapters(
+  $chapters: [Int!]!,
+) {
+  updateChapters(
+    input: {
+      ids: $chapters,
+      patch: {
+        isRead: true,
+      },
+    },
+  ) {
+    __typename
+  }
+
+  deleteDownloadedChapters(
+    input: {
+      ids: $chapters,
+    },
+  ) {
+    __typename
+  }
+}
+mutation SuwayomiUpdateMangaProgress(
+  $mangaId: Int!,
+) {
+  trackProgress(
+    input: {
+      mangaId: $mangaId,
+    },
+  ) {
+    __typename
+  }
+}

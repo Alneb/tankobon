@@ -51,6 +51,8 @@ pub struct ChapterWant {
 #[derive(Debug)]
 pub struct ListedChapter {
     pub series_id: i64,
+    /// Its series' source.
+    pub source: i64,
     /// Its place in its series' reading order, from 1 (Suwayomi's `sourceOrder`).
     pub place: i64,
     pub row: ChapterRow,
@@ -102,8 +104,8 @@ impl Store {
         // Places are counted within whole series, before the conditions leave chapters out.
         let mut st = self.conn.prepare_cached(&format!(
             "SELECT id, url, name, number, number_label, volume, scanlator, uploaded_at, fetched_at, downloaded, page_count,
-                    read, bookmarked, last_page, last_read_at, series_id, place
-             FROM (SELECT c.*, c.file IS NOT NULL AS downloaded, s.in_library AS in_library,
+                    read, bookmarked, last_page, last_read_at, series_id, place, source
+             FROM (SELECT c.*, c.file IS NOT NULL AS downloaded, s.in_library AS in_library, s.source AS source,
                           ROW_NUMBER() OVER (PARTITION BY c.series_id ORDER BY c.source_order, c.id) AS place
                    FROM chapters c JOIN series s ON s.id = c.series_id
                    WHERE {SHOWN} AND (?1 IS NULL OR c.series_id = ?1)
@@ -115,6 +117,7 @@ impl Store {
         let rows = st.query_map(params![want.series, want.id, want.read, want.downloaded, want.bookmarked, want.in_library], |r| {
             Ok(ListedChapter {
                 series_id: r.get(15)?,
+                source: r.get(17)?,
                 place: r.get(16)?,
                 row: ChapterRow {
                     id: r.get(0)?,

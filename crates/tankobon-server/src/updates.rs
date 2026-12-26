@@ -118,7 +118,7 @@ impl Updater {
     }
 }
 
-fn settings_of(text: Option<String>) -> UpdateSettings {
+pub(crate) fn settings_of(text: Option<String>) -> UpdateSettings {
     text.and_then(|t| serde_json::from_str::<UpdateSettings>(&t).ok()).unwrap_or_default().normalized()
 }
 
@@ -131,7 +131,24 @@ fn due(rules: &UpdateSettings, last: i64) -> Option<i64> {
     (rules.interval_hours > 0).then(|| last + i64::from(rules.interval_hours) * 3600)
 }
 
-async fn last_run(st: &AppState) -> ApiResult<Option<i64>> {
+/// How far the running update is, or what the last one did.
+pub(crate) struct Standing {
+    pub(crate) running: bool,
+    pub(crate) done: usize,
+    pub(crate) report: Report,
+}
+
+pub(crate) async fn standing(st: &AppState) -> ApiResult<Standing> {
+    if let Some(run) = st.updates.current() {
+        let report = run.report().clone();
+        return Ok(Standing { running: true, done: run.done.load(Ordering::Relaxed), report });
+    }
+    let last = with_store(st, |s| s.setting(REPORT)).await?;
+    let report: Report = last.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    Ok(Standing { running: false, done: report.checked, report })
+}
+
+pub(crate) async fn last_run(st: &AppState) -> ApiResult<Option<i64>> {
     Ok(with_store(st, |s| s.setting(LAST_RUN)).await?.and_then(|t| t.parse().ok()))
 }
 
@@ -173,7 +190,7 @@ async fn tick(st: &AppState) -> ApiResult<u64> {
 }
 
 /// Starts an update unless one is running. `category`: only that category's series.
-async fn begin(st: &AppState, trigger: &str, category: Option<i64>) -> ApiResult<()> {
+pub(crate) async fn begin(st: &AppState, trigger: &str, category: Option<i64>) -> ApiResult<()> {
     let run = {
         let mut running = st.updates.running.lock().unwrap_or_else(PoisonError::into_inner);
         if running.is_some() {

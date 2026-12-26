@@ -61,6 +61,13 @@ object Rpc {
                 Wire.page(s.getSearchManga(pageNo(p), p.str("query") ?: "", filters))
             }
             "filters" -> Wire.filters(source(p).getFilterList())
+            "preferences" -> Preferences.list(source(p))
+            "set_preference" -> {
+                Preferences.set(source(p), p["index"]?.jsonPrimitive?.int ?: error("index is required"), p["value"] ?: error("value is required"))
+                // Sources read their settings once, when they are made.
+                Sources.unloadJar(ext(p).first)
+                Preferences.list(source(p))
+            }
             // Details and chapters in one call: lib 1.6 sources refuse two updates of one series at once.
             "update" -> {
                 val m = Wire.manga(obj(p, "manga"))
