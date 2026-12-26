@@ -7,6 +7,7 @@
   **[Tesseract OCR](https://github.com/tesseract-ocr/tesseract)**: run as programs by Prepare.
 - **[jxl-oxide](https://github.com/tirr-c/jxl-oxide)** and **[image](https://github.com/image-rs/image)**: decoding pages.
 - **[QuickJS](https://bellard.org/quickjs/)**, through **[rquickjs](https://github.com/DelSkayn/rquickjs)**: scripts in extensions.
+- **[jxl-coder](https://github.com/awxkee/jxl-coder)**, with **libjxl**: JPEG XL pages in the Android app.
 - **[IBM Plex](https://github.com/IBM/plex)**: the typeface.
 - Chapter titles are looked up on **Wikipedia**, **MangaDex** and **Fandom**.
 - Prepare began in coldstore, by the same author.

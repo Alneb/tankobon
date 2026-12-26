@@ -349,7 +349,7 @@ fun SearchScreen(nav: Nav, spot: Spot.Search) {
   val sources = rememberAnswer("sources") { app.net.get<Sources>("/api/sources") }
   val found = remember(query) { mutableStateMapOf<String, Any>() }
   val shown = remember(sources.value, app.prefs.langs) {
-    sources.value?.sources.orEmpty().filter { it.lang in app.prefs.shownLangs() || it.pinned }.sortedWith(compareBy({ !it.pinned }, { -(it.lastUsedAt ?: 0) }, { it.name }))
+    sources.value?.sources.orEmpty().filter { it.lang in app.prefs.shownLangs() || it.pinned }.sortedWith(compareBy({ !it.pinned }, { -(it.lastUsedAt ?: 0L) }, { it.name }))
   }
   LaunchedEffect(query, shown) {
     if (query.isBlank()) return@LaunchedEffect

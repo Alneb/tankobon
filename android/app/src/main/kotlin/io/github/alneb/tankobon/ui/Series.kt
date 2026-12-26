@@ -62,7 +62,7 @@ suspend fun App.series(id: Long): SeriesPage = net.getKept("/api/series/$id")
 
 /** The chapter to go on with: the one being read, else the first unread after the last read one, else the first unread. */
 fun toRead(chapters: List<Chapter>): Chapter? {
-  val last = chapters.filter { it.lastReadAt != null || it.lastPage > 0 }.maxByOrNull { it.lastReadAt ?: 0 }
+  val last = chapters.filter { it.lastReadAt != null || it.lastPage > 0 }.maxByOrNull { it.lastReadAt ?: 0L }
   if (last != null && !last.read) return last
   val after = last?.let { chapters.drop(chapters.indexOf(it) + 1).firstOrNull { c -> !c.read } }
   return after ?: chapters.firstOrNull { !it.read }

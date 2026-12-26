@@ -41,6 +41,12 @@ Then (`Eink.kt`):
 The refreshes use BOOX's own framework by reflection. On other e-ink tablets the look is the same and the device
 refreshes as it does by itself.
 
+## Pictures
+
+Pages come as the server has them. JPEG, PNG, WebP, GIF and AVIF are shown by Android (AVIF is why the app wants
+Android 12). JPEG XL, which Android cannot show, is decoded in the app with libjxl (`Jxl.kt`). A page is decoded at most
+half as wide again as the screen.
+
 ## Building
 
 GitHub builds it (`.github/workflows/android.yml`): debug build, unit tests, lint, then the signed release. By hand:

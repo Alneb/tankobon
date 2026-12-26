@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""The app used as a person would, on an emulator, against a real server: each step looks for what should be on the
+screen, and leaves a picture. Usage: walk.py <server address> <folder for the pictures> [eink]"""
+import pathlib, re, subprocess, sys, time
+import xml.etree.ElementTree as ET
+
+SERVER, SHOTS = sys.argv[1], pathlib.Path(sys.argv[2])
+EINK = "eink" in sys.argv[3:]
+APP = "io.github.alneb.tankobon.debug"
+shot = 0
+
+
+def adb(*args, **kw):
+    return subprocess.run(["adb", *args], check=True, capture_output=True, timeout=60, **kw).stdout
+
+
+def sh(command):
+    return adb("shell", command).decode(errors="replace")
+
+
+def nodes():
+    for _ in range(4):
+        try:
+            text = adb("exec-out", "uiautomator dump /dev/tty").decode(errors="replace")
+            return [n.attrib for n in ET.fromstring(text[text.index("<?xml") : text.rindex(">") + 1]).iter("node")]
+        except (ValueError, ET.ParseError, subprocess.CalledProcessError):
+            time.sleep(0.5)
+    return []
+
+
+def find(what):
+    """A node whose text or description matches, the smallest first."""
+    hits = [n for n in nodes() if re.search(what, n["text"]) or re.search(what, n["content-desc"])]
+    return hits[0] if hits else None
+
+
+def middle(n):
+    a, b, c, d = map(int, re.findall(r"\d+", n["bounds"]))
+    return (a + c) // 2, (b + d) // 2
+
+
+def picture(name):
+    global shot
+    shot += 1
+    (SHOTS / f"{shot:02d}-{name}.png").write_bytes(adb("exec-out", "screencap -p"))
+
+
+def see(what, seconds=25):
+    end = time.time() + seconds
+    while time.time() < end:
+        n = find(what)
+        if n:
+            return n
+        time.sleep(0.4)
+    picture("FAILED")
+    seen = [n["text"] or n["content-desc"] for n in nodes()]
+    sys.exit(f"not on the screen: {what!r}\nthere is: {[s for s in seen if s]}\n{sh('logcat -d -b crash | tail -40')}")
+
+
+def tap(what):
+    x, y = middle(see(what))
+    sh(f"input tap {x} {y}")
+    time.sleep(0.6)
+
+
+def tap_at(fx, fy):
+    w, h = map(int, re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1])
+    sh(f"input tap {int(w * fx)} {int(h * fy)}")
+    time.sleep(0.8)
+
+
+def back():
+    sh("input keyevent BACK")
+    time.sleep(0.6)
+
+
+def step(name):
+    print(f"{time.strftime('%X')} {name}", flush=True)
+
+
+SHOTS.mkdir(parents=True, exist_ok=True)
+sh(f"pm grant {APP} android.permission.POST_NOTIFICATIONS")
+sh("settings put system accelerometer_rotation 0")
+
+step("connect")
+sh(f"am start -W -n {APP}/io.github.alneb.tankobon.MainActivity")
+see("^Connect$")
+picture("sign-in")
+tap("manga.example.org")
+sh(f"input text {SERVER}")
+sh("input keyevent ENTER")
+see("Paper Moon")
+
+if EINK:
+    step("e-ink on")
+    tap("^More$")
+    tap("^Settings$")
+    see("E-ink screen")
+    tap("^On$")
+    time.sleep(1)
+    picture("settings")
+    back()
+    tap("^Library$")
+    see("Paper Moon")
+time.sleep(1.5)
+picture("library")
+
+step("a series")
+tap("Paper Moon")
+see("Start with")
+see("chapter missing")
+picture("series")
+
+for number, kind in ((1, "jpg"), (2, "avif"), (3, "jxl"), (5, "webp")):
+    step(f"read {kind}")
+    for _ in range(4):
+        if find(f"^Chapter 00{number}$"):
+            break
+        sh("input swipe 500 1500 500 900 300")
+        time.sleep(0.8)
+    tap(f"^Chapter 00{number}$")
+    see("^Page 1$")
+    see("^1 / ")
+    time.sleep(0.7)
+    picture(f"page-{kind}")
+    # Right to left: the left side goes on.
+    tap_at(0.1, 0.5)
+    see("^2 / ")
+    back()
+    see("Paper Moon")
+
+step("the reader's bars and settings")
+tap("Continue with")
+see("^Page ")
+tap_at(0.5, 0.5)
+see("Reader settings")
+picture("bars")
+tap("Reader settings")
+see("This series reads")
+time.sleep(0.8)
+picture("reader-settings")
+back()
+back()
+back()
+
+step("a strip")
+tap("^Library$") if find("^Library$") else back()
+tap("Tall Tower")
+tap("Start with")
+see("^Page 1$")
+time.sleep(2)
+picture("strip")
+tap_at(0.5, 0.9)
+time.sleep(1)
+picture("strip-further")
+back()
+
+step("keep a chapter, then read it with the server away")
+see("Tall Tower")
+tap("Keep chapters on this device")
+tap("^Everything$")
+if not EINK:
+    see("On this device", 60)
+sh("svc wifi disable; svc data disable")
+time.sleep(2)
+sh(f"am force-stop {APP}")
+sh(f"am start -W -n {APP}/io.github.alneb.tankobon.MainActivity")
+see("Offline")
+picture("offline")
+if not EINK:
+    tap("Tall Tower")
+    tap("^Chapter 001$")
+    see("^Page ")
+    time.sleep(1)
+    picture("offline-page")
+    back()
+sh("svc wifi enable; svc data enable")
+time.sleep(4)
+
+step("the other screens")
+sh(f"am force-stop {APP}")
+sh(f"am start -W -n {APP}/io.github.alneb.tankobon.MainActivity")
+for name in ("Updates", "History", "Browse", "More"):
+    tap(f"^{name}$")
+    time.sleep(2)
+    picture(name.lower())
+tap("^Downloads$")
+time.sleep(1)
+picture("downloads")
+back()
+tap("^The server’s settings$")
+see("Look for them")
+picture("server-settings")
+
+crashes = sh("logcat -d -b crash")
+if APP in crashes:
+    sys.exit("it crashed:\n" + crashes[-3000:])
+print("all there")

@@ -41,7 +41,7 @@ fun Place?.then(new: Place): Place = new.copy(read = new.read || this?.read == t
 
 /** What to send of a place kept while the server was away: nothing when the chapter was read on something else since,
  *  unless it was finished here. */
-fun Place.stillCounts(server: Chapter?): Boolean = server == null || read || (server.lastReadAt ?: 0) <= at
+fun Place.stillCounts(server: Chapter?): Boolean = server == null || read || (server.lastReadAt ?: 0L) <= at
 
 /** The places not on the server: those waiting for it, and all of a guest's, which stay here. */
 class Reading(private val context: Context, private val net: Net, private val prefs: Prefs) {

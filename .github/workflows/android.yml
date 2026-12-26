@@ -59,9 +59,50 @@ jobs:
           name: reports-${{ matrix.name }}
           path: android/app/build/reports
 
+  # The app as a person uses it, against the last published server (android/walk). Its pictures are kept.
+  walk:
+    name: walk (${{ matrix.look }})
+    strategy:
+      fail-fast: false
+      matrix:
+        look: [phone, eink]
+    needs: app
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: tankobon-debug-apk
+          path: ${{ runner.temp }}/apk
+      - name: Tools and the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          (sudo apt-get update -q && sudo apt-get install -y -q imagemagick libavif-bin libjxl-tools zip) > /dev/null &
+          (echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin && docker pull -q ghcr.io/alneb/tankobon:latest) &
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd" && mkdir -p "$ANDROID_AVD_HOME"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          { yes || true; } | sdkmanager emulator platform-tools "system-images;android-35;google_apis;x86_64" > /dev/null
+          echo no | avdmanager create avd -n walk -k "system-images;android-35;google_apis;x86_64" -d pixel_6
+          nohup emulator -avd walk -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 4 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          wait %1 %2
+          timeout 300 adb wait-for-device shell 'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done' || { tail -40 "$RUNNER_TEMP/emulator.log"; exit 1; }
+      - run: android/walk/run.sh "$(find "$RUNNER_TEMP/apk" -name '*.apk' | head -1)" "$RUNNER_TEMP/shots" ${{ matrix.look }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: walk-${{ matrix.look }}
+          path: ${{ runner.temp }}/shots
+
   release:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
-    needs: app
+    needs: [app, walk]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:

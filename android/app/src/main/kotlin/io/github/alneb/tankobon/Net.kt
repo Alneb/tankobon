@@ -82,7 +82,7 @@ class Net(private val context: Context, private val prefs: Prefs) {
         val ours = r.url.host == prefs.server?.toHttpUrlOrNull()?.host
         val new = r.newBuilder().header("User-Agent", agent)
         if (ours) prefs.token?.let { new.header("Authorization", Credentials.basic("token", it)) }
-        if ("/pages/" in r.url.encodedPath) new.header("Accept", "image/avif,image/webp,image/png,image/jpeg,image/gif")
+        if ("/pages/" in r.url.encodedPath) new.header("Accept", "image/jxl,image/avif,image/webp,image/png,image/jpeg,image/gif")
         chain.proceed(new.build())
       }
       .build()

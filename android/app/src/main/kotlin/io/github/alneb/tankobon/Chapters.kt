@@ -132,9 +132,9 @@ fun List<LibrarySeries>.shown(v: LibraryView, category: Long?, query: String, he
   val title = compareBy(String.CASE_INSENSITIVE_ORDER, LibrarySeries::title)
   // Newest or most first; `desc` turns any of them round.
   val order: Comparator<LibrarySeries> = when (sort ?: v.sort) {
-    "read" -> compareByDescending<LibrarySeries> { it.lastReadAt ?: 0 }.then(title)
-    "latest" -> compareByDescending<LibrarySeries> { it.latestAt ?: 0 }.then(title)
-    "added" -> compareByDescending<LibrarySeries> { it.addedAt ?: 0 }.then(title)
+    "read" -> compareByDescending<LibrarySeries> { it.lastReadAt ?: 0L }.then(title)
+    "latest" -> compareByDescending<LibrarySeries> { it.latestAt ?: 0L }.then(title)
+    "added" -> compareByDescending<LibrarySeries> { it.addedAt ?: 0L }.then(title)
     "unread" -> compareByDescending<LibrarySeries> { it.unread }.then(title)
     "chapters" -> compareByDescending<LibrarySeries> { it.chapters }.then(title)
     else -> title

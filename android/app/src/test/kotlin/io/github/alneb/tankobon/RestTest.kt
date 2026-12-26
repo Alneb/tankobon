@@ -127,6 +127,20 @@ class RestTest {
     assertEquals(at, json.decodeFromString(Spot.serializer(), json.encodeToString(Spot.serializer(), at)))
   }
 
+  @Test fun `a JPEG XL picture is known by its first bytes`() {
+    fun of(vararg b: Int) = isJxl(okio.Buffer().write(ByteArray(b.size) { b[it].toByte() }))
+    assertTrue(of(0xff, 0x0a, 1, 2))
+    assertTrue(of(0, 0, 0, 0x0c, 0x4a, 0x58, 0x4c, 0x20, 0x0d))
+    assertFalse(of(0xff, 0xd8, 0xff))
+    assertFalse(of(0xff))
+  }
+
+  @Test fun `a page is made smaller, never larger`() {
+    assertEquals(1500 to 2250, shrunk(2000, 3000, 1500, null))
+    assertEquals(667 to 1000, shrunk(2000, 3000, 1500, 1000))
+    assertEquals(200 to 300, shrunk(200, 300, 1500, null))
+  }
+
   @Test fun `pages are asked in few widths`() {
     assertEquals(1200, pageWidth(1080))
     assertEquals(2400, pageWidth(5000))

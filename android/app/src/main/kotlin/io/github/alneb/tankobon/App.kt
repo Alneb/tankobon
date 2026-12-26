@@ -98,7 +98,10 @@ class App : Application(), SingletonImageLoader.Factory {
   }
 
   override fun newImageLoader(context: PlatformContext) = ImageLoader.Builder(context)
-    .components { add(OkHttpNetworkFetcherFactory(callFactory = { net.client })) }
+    .components {
+      add(OkHttpNetworkFetcherFactory(callFactory = { net.client }))
+      add(JxlDecoder.Factory())
+    }
     .diskCache { DiskCache.Builder().directory(cacheDir.resolve("pictures")).maxSizeBytes(1L shl 30).build() }
     .crossfade(!Eink.on)
     .build()

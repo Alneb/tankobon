@@ -15,8 +15,10 @@ import coil3.request.ErrorResult
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
+import coil3.size.Dimension
 import coil3.size.Precision
 import coil3.size.Scale
+import coil3.size.Size as SizeOf
 import coil3.toBitmap
 import io.github.alneb.tankobon.App
 import io.github.alneb.tankobon.Eink
@@ -50,7 +52,7 @@ class PageStore(
       // A strip's page can be taller than the graphics chip takes in one piece.
       .allowHardware(!strip)
     // On e-ink a page scaled once, to the panel's own pixels, is sharper than one scaled again as it is drawn.
-    if (Eink.on && !strip) b.size(width, height).scale(Scale.FIT).precision(Precision.EXACT) else b.size(coil3.size.Size.ORIGINAL)
+    if (Eink.on && !strip) b.size(width, height).scale(Scale.FIT).precision(Precision.EXACT) else b.size(SizeOf(widest(width, strip), Dimension.Undefined))
     return b.build()
   }
 
@@ -90,6 +92,10 @@ class PageStore(
     const val BEHIND = 3
   }
 }
+
+/** How wide a page is decoded at most: a scan can be several times the screen, and nine of those are too much memory.
+ *  Half as much again as the screen leaves something for a closer look. */
+fun widest(screen: Int, strip: Boolean) = if (strip) screen else (screen * 3 / 2).coerceAtMost(2400)
 
 /** How a leaf lies on the screen: as large as it fits, or as wide as the screen; larger when pinched, and moved. */
 class Zoom {

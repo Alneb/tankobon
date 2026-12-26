@@ -36,9 +36,17 @@ android {
     }
   }
 
+  // Compressed in the APK: it is downloaded from the releases, not made for each device by a store.
+  packaging.jniLibs.useLegacyPackaging = true
+
   buildTypes {
-    debug { applicationIdSuffix = ".debug" }
+    debug {
+      applicationIdSuffix = ".debug"
+      // The emulator's too.
+      ndk.abiFilters += setOf("arm64-v8a", "x86_64")
+    }
     release {
+      ndk.abiFilters += setOf("arm64-v8a", "armeabi-v7a")
       isMinifyEnabled = true
       isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "rules.pro")
@@ -90,6 +98,11 @@ dependencies {
   implementation("androidx.webkit:webkit:1.14.0")
   implementation("io.coil-kt.coil3:coil-compose:3.3.0")
   implementation("io.coil-kt.coil3:coil-network-okhttp:3.3.0")
+  // libjxl. The two it also asks for are for views, which this app has none of.
+  implementation("io.github.awxkee:jxl-coder:2.6.1") {
+    exclude("com.google.android.material")
+    exclude("androidx.appcompat")
+  }
   implementation("com.squareup.okhttp3:okhttp:4.12.0")
   implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
   implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
