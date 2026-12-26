@@ -3,6 +3,7 @@
   import { api, incognito, setIncognito } from "../lib/api.js";
   import { applyTheme, getTheme } from "../lib/theme.js";
   import Icon from "../lib/Icon.svelte";
+  import { viewer } from "../lib/base.js";
 
   let theme = $state(getTheme());
   let hidden = $state(incognito());
@@ -14,7 +15,7 @@
   api.about().then((a) => (about = a)).catch(() => {});
   /** @type {{ waiting: number, failed: number }|null} */
   let dl = $state(null);
-  api
+  if (!viewer.readonly) api
     .downloads()
     .then((/** @type {{ items: { state: string }[] }} */ r) => (dl = { waiting: r.items.filter((i) => i.state !== "error").length, failed: r.items.filter((i) => i.state === "error").length }))
     .catch(() => {});
@@ -34,6 +35,7 @@
 
 <header><h1>More</h1></header>
 
+{#if !viewer.readonly}
 <nav class="links" aria-label="More">
   <a href="/more/downloads">
     <Icon name="download" />
@@ -56,6 +58,7 @@
     <Icon name="next" />
   </a>
 </nav>
+{/if}
 
 <section>
   <h2 class="label">Appearance</h2>
@@ -68,6 +71,12 @@
   </div>
 </section>
 
+{#if viewer.readonly}
+<section>
+  <h2 class="label">Reading</h2>
+  <p>Your account can read here. Where you are in each chapter is kept in this browser only.</p>
+</section>
+{:else}
 <section>
   <h2 class="label">Reading</h2>
   <label class="toggle">
@@ -84,6 +93,7 @@
   </div>
   {#if result}<p class="mono result" role="status">{result}</p>{/if}
 </section>
+{/if}
 
 <section>
   <h2 class="label">About</h2>

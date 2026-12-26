@@ -11,11 +11,15 @@
 //! `--flaresolverr` (or `TANKOBON_FLARESOLVERR`) an optional FlareSolverr for Cloudflare-protected sites. Without a
 //! bridge folder, online sources are hidden and everything else works. `TANKOBON_EXTENSION_REPOS` lists extension
 //! repositories (index.pb addresses, comma-separated) to use until the owner saves a list of their own.
+//!
+//! Who may do what: `--auth none` (the default: whoever reaches the address) or `--auth proxy`, where a reverse proxy at
+//! `--trusted-proxy` signs people in and `--full-group` and `--read-group` say what its groups may do (docs/AUTH.md).
 
 use std::path::PathBuf;
 use std::process::ExitCode;
+use tankobon_server::auth::{Auth, Cidr, Proxy};
 
-const USAGE: &str = "usage: tankobon serve [--listen ADDR] [--data DIR] [--library DIR] [--bridge DIR] [--java PATH] [--flaresolverr URL]";
+const USAGE: &str = "usage: tankobon serve [--listen ADDR] [--data DIR] [--library DIR] [--bridge DIR] [--java PATH] [--flaresolverr URL]\n                      [--auth none|proxy] [--trusted-proxy CIDR]... [--full-group NAME]... [--read-group NAME]...";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -38,6 +42,21 @@ fn main() -> ExitCode {
     }
 }
 
+/// The sign-in settings, refused when they cannot mean what was typed.
+fn sign_in(proxied: bool, trusted: Vec<Cidr>, full: Vec<String>, read: Vec<String>) -> Result<Auth, String> {
+    if !proxied {
+        if trusted.is_empty() && full.is_empty() && read.is_empty() {
+            return Ok(Auth::Open);
+        }
+        return Err("--trusted-proxy, --full-group and --read-group belong to --auth proxy".into());
+    }
+    if trusted.is_empty() {
+        return Err("--auth proxy needs --trusted-proxy: the address the proxy connects from (anyone else could claim to be you)".into());
+    }
+    let or = |given: Vec<String>, name: &str| if given.is_empty() { vec![name.to_owned()] } else { given };
+    Ok(Auth::Proxy(Proxy { trusted, full: or(full, "tankobon"), read: or(read, "tankobon-guest") }))
+}
+
 fn serve(args: &[String]) -> Result<(), String> {
     let mut listen = "127.0.0.1:4567".to_string();
     let mut data = std::env::var_os("TANKOBON_DATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
@@ -45,6 +64,7 @@ fn serve(args: &[String]) -> Result<(), String> {
     let mut bridge = std::env::var_os("TANKOBON_BRIDGE").map(PathBuf::from);
     let mut java = std::env::var_os("TANKOBON_JAVA").map_or_else(|| PathBuf::from("java"), PathBuf::from);
     let mut flaresolverr = std::env::var("TANKOBON_FLARESOLVERR").ok().filter(|s| !s.is_empty());
+    let (mut proxied, mut trusted, mut full, mut read) = (false, Vec::new(), Vec::new(), Vec::new());
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut value = || it.next().cloned().ok_or_else(|| format!("{a} needs a value\n{USAGE}"));
@@ -55,9 +75,21 @@ fn serve(args: &[String]) -> Result<(), String> {
             "--bridge" => bridge = Some(PathBuf::from(value()?)),
             "--java" => java = PathBuf::from(value()?),
             "--flaresolverr" => flaresolverr = Some(value()?),
+            "--auth" => {
+                proxied = match value()?.as_str() {
+                    "none" => false,
+                    "proxy" => true,
+                    other => return Err(format!("--auth is none or proxy, not {other:?}")),
+                }
+            }
+            "--trusted-proxy" => trusted.push(value()?.parse::<Cidr>()?),
+            "--full-group" => full.push(value()?),
+            "--read-group" => read.push(value()?),
             other => return Err(format!("unknown option {other}\n{USAGE}")),
         }
     }
+    let auth = sign_in(proxied, trusted, full, read)?;
+    eprintln!("signing in: {}", auth.describe());
     std::fs::create_dir_all(&data).map_err(|e| format!("{}: {e}", data.display()))?;
     let store = tankobon_store::Store::open(&data.join("tankobon.db")).map_err(|e| e.to_string())?;
     let library = library.unwrap_or_else(|| data.join("library"));
@@ -90,7 +122,8 @@ fn serve(args: &[String]) -> Result<(), String> {
         .collect();
     let state = tankobon_server::AppState::new(store, library, data.join("cache").join("pages"))
         .with_bridge(cfg, bridge_data, data.join("cache").join("repos"))
-        .with_default_repos(default_repos);
+        .with_default_repos(default_repos)
+        .with_auth(auth);
 
     let rt = tokio::runtime::Builder::new_multi_thread()
         // A few workers are plenty for one reader; each idle worker still costs a stack (docs/PERF.md).
@@ -108,11 +141,27 @@ fn serve(args: &[String]) -> Result<(), String> {
         tankobon_server::cleanup::start(state.clone());
         let listener = tokio::net::TcpListener::bind(&listen).await.map_err(|e| format!("{listen}: {e}"))?;
         eprintln!("tankobon {} listening on http://{listen}", env!("CARGO_PKG_VERSION"));
-        axum::serve(listener, tankobon_server::router(state))
+        // The peer's address is what `--trusted-proxy` checks.
+        axum::serve(listener, tankobon_server::router(state).into_make_service_with_connect_info::<std::net::SocketAddr>())
             .with_graceful_shutdown(async {
                 let _ = tokio::signal::ctrl_c().await;
             })
             .await
             .map_err(|e| e.to_string())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_proxy_must_be_named_and_groups_have_defaults() {
+        let from = || vec!["10.0.0.1".parse::<Cidr>().expect("cidr")];
+        assert!(matches!(sign_in(false, vec![], vec![], vec![]), Ok(Auth::Open)));
+        assert!(sign_in(true, vec![], vec![], vec![]).is_err(), "anyone could send the headers");
+        assert!(sign_in(false, from(), vec![], vec![]).is_err(), "typed, but would do nothing");
+        let Ok(Auth::Proxy(p)) = sign_in(true, from(), vec!["admin".into()], vec![]) else { panic!("proxy") };
+        assert_eq!((p.full, p.read), (vec!["admin".to_owned()], vec!["tankobon-guest".to_owned()]));
+    }
 }

@@ -2,6 +2,7 @@
   // Updates (chapters as they arrived) and History (the last chapter you read in each series), grouped by day.
   import { api, coverUrl } from "../lib/api.js";
   import Icon from "../lib/Icon.svelte";
+  import { viewer } from "../lib/base.js";
   import { updates, start, why, reload as reloadUpdates } from "../lib/updates.svelte.js";
 
   /** @type {{ kind: "updates" | "history" }} */
@@ -17,7 +18,7 @@
         items = r.chapters;
         // Looking at Updates clears its badge (then the count is fetched again, so one fetched earlier cannot bring
         // the badge back).
-        if (kind === "updates") api.seenUpdates().then(reloadUpdates, () => {});
+        if (kind === "updates" && !viewer.readonly) api.seenUpdates().then(reloadUpdates, () => {});
       })
       .catch((/** @type {Error} */ e) => (error = e.message));
   }
@@ -118,7 +119,7 @@
 
 <header>
   <h1>{kind === "updates" ? "Updates" : "History"}</h1>
-  {#if kind === "updates"}
+  {#if kind === "updates" && !viewer.readonly}
     {#if updates.running}
       <button class="btn" onclick={() => api.cancelUpdate().catch(() => {})} disabled={updates.running.cancelling}>{updates.running.cancelling ? "Stopping…" : "Stop"}</button>
     {:else}

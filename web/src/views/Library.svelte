@@ -5,6 +5,7 @@
   import { api, coverUrl } from "../lib/api.js";
   import { navigate } from "../lib/router.svelte.js";
   import Icon from "../lib/Icon.svelte";
+  import { viewer } from "../lib/base.js";
   import Sheet from "../lib/Sheet.svelte";
   import CategoryPicker from "../lib/CategoryPicker.svelte";
 
@@ -106,14 +107,14 @@
   const tab = $derived(tabs.find((t) => t.id === prefs.tab) ?? tabs[0] ?? null);
   const catOfTab = $derived(tab && tab.id !== 0 ? cats.find((c) => c.id === tab.id) ?? null : null);
   // A category keeps its own sort; the Default shelf (and a library without categories) uses this browser's.
-  const sortValue = $derived(catOfTab?.sort ?? prefs.sort);
+  const sortValue = $derived((viewer.readonly ? null : catOfTab?.sort) ?? prefs.sort);
   const [sortKey, sortDir] = $derived(/** @type {[string, string]} */ (sortValue.split(":")));
 
   /** @param {string} key @param {string} dir */
   async function setSort(key, dir) {
     if (key === "random") prefs.seed = Math.floor(Math.random() * 2 ** 31) || 1;
     const v = `${key}:${dir}`;
-    if (catOfTab) {
+    if (catOfTab && !viewer.readonly) {
       const c = catOfTab;
       c.sort = v;
       try {
@@ -211,6 +212,7 @@
   }
   /** @param {MouseEvent} e @param {Item} i */
   function open(e, i) {
+    if (viewer.readonly) return;
     if (selecting || e.shiftKey) {
       e.preventDefault();
       toggle(i.id);
@@ -218,6 +220,7 @@
   }
   /** @param {MouseEvent} e @param {Item} i */
   function context(e, i) {
+    if (viewer.readonly) return;
     e.preventDefault();
     toggle(i.id);
   }
@@ -258,9 +261,11 @@
       <Icon name="filter" />
       {#if activeFilters}<span class="dot" aria-hidden="true"></span>{/if}
     </button>
+    {#if !viewer.readonly}
     <button class="btn primary update" onclick={update} disabled={updating} aria-label="Update library">
       <Icon name="refresh" size={16} /><span class="txt">{updating ? "Updating…" : "Update library"}</span>
     </button>
+    {/if}
   </div>
 </header>
 
@@ -282,11 +287,11 @@
 {:else if items.length === 0}
   <div class="empty">
     <h2>Your library is empty</h2>
-    <p>Put series folders (one folder per series, a CBZ per chapter) in the library folder, then choose Update library.</p>
+    {#if !viewer.readonly}<p>Put series folders (one folder per series, a CBZ per chapter) in the library folder, then choose Update library.</p>{/if}
   </div>
 {:else if shown.length === 0}
   <div class="empty">
-    {#if q}<p>Nothing here matches “{q}”.</p>{:else if activeFilters}<p>Nothing here passes the filters.</p><button class="btn" onclick={() => (prefs.filters = {})}>Clear filters</button>{:else}<p>No series in this category yet. Long-press or right-click series to put them here.</p>{/if}
+    {#if q}<p>Nothing here matches “{q}”.</p>{:else if activeFilters}<p>Nothing here passes the filters.</p><button class="btn" onclick={() => (prefs.filters = {})}>Clear filters</button>{:else}<p>No series in this category yet.{#if !viewer.readonly}{" "}Long-press or right-click series to put them here.{/if}</p>{/if}
   </div>
 {:else if prefs.layout === "list"}
   <ul class="list">
@@ -419,7 +424,7 @@
     <fieldset>
       <legend class="label">Tabs</legend>
       <label class="radio"><input type="checkbox" bind:checked={prefs.tabCounts} />Show how many series each tab has</label>
-      <p class="help inline"><a href="/more/categories" onclick={() => (panel = false)}>Edit categories</a></p>
+      {#if !viewer.readonly}<p class="help inline"><a href="/more/categories" onclick={() => (panel = false)}>Edit categories</a></p>{/if}
     </fieldset>
   {/if}
 </Sheet>

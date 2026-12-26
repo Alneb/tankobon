@@ -1,5 +1,5 @@
 // The server's own API (docs/API.md).
-import { base, guest } from "./base.js";
+import { base, guest, ownReading } from "./base.js";
 
 /** @param {string} path @param {RequestInit} [init] */
 async function call(path, init) {
@@ -22,7 +22,7 @@ function send(path, method, body, keepalive = false) {
 }
 
 /** A guest's reading, kept in their browser: `{ [chapter]: { page, read } }`. */
-const GUEST_KEY = `tankobon.guest.${guest}`;
+const GUEST_KEY = `tankobon.guest.${guest ?? "me"}`;
 /** @returns {Record<string, { page: number, read: boolean }>} */
 export function guestReading() {
   try {
@@ -94,6 +94,8 @@ export const api = {
   /** Deletes downloaded chapters' files (they can still be read online). @param {number[]} chapters */
   deleteDownloads: (chapters) => send("/api/downloads/files", "DELETE", { chapters }),
 
+  /** What this account may do: `{ access: "full" | "read" }`. */
+  me: () => call("/api/me"),
   about: () => call("/api/about"),
   library: () => call("/api/library"),
   scan: () => call("/api/library/scan", { method: "POST" }),
@@ -112,16 +114,16 @@ export const api = {
   setFetchInterval: (id, days) => send(`/api/series/${id}/interval`, "PUT", { days }),
   history: () => call("/api/history"),
   /** @param {number|string} id */
-  series: (id) => (guest ? call(`/api/series/${id}`).then(withGuestReading) : call(`/api/series/${id}`)),
+  series: (id) => (ownReading() ? call(`/api/series/${id}`).then(withGuestReading) : call(`/api/series/${id}`)),
   /** @param {number|string} id @param {object} opts */
-  setReader: (id, opts) => (guest ? Promise.resolve(null) : send(`/api/series/${id}/reader`, "PUT", opts)),
+  setReader: (id, opts) => (ownReading() ? Promise.resolve(null) : send(`/api/series/${id}/reader`, "PUT", opts)),
   /** @param {number} id @param {object} view */
-  setChapterView: (id, view) => send(`/api/series/${id}/chapter-view`, "PUT", view),
+  setChapterView: (id, view) => ownReading() ? Promise.resolve(null) : send(`/api/series/${id}/chapter-view`, "PUT", view),
   /** @param {number|string} id */
   pages: (id) => call(`/api/chapters/${id}/pages`),
   /** @param {number|string} id @param {number} page @param {boolean} finished */
   progress: (id, page, finished, seconds = 0) =>
-    guest ? guestProgress(id, page, finished) :
+    ownReading() ? guestProgress(id, page, finished) :
     // keepalive: the last save happens as the reader closes, and must outlive the page.
     send(`/api/chapters/${id}/progress`, "PUT", { page, finished, seconds, incognito: incognito() }, true),
   /** @param {number} seriesId */
@@ -143,7 +145,7 @@ export const api = {
   /** @param {number[]} series @param {number[]} add @param {number[]} remove */
   setSeriesCategories: (series, add, remove) => send("/api/series/categories", "POST", { series, add, remove }),
   /** @param {number|string} id @param {boolean} on */
-  bookmark: (id, on) => (guest ? Promise.resolve(null) : send(`/api/chapters/${id}/bookmark`, "PUT", { on })),
+  bookmark: (id, on) => (ownReading() ? Promise.resolve(null) : send(`/api/chapters/${id}/bookmark`, "PUT", { on })),
 
   // Guest links (docs/API.md): the owner's side.
   /** @param {number} [series] */

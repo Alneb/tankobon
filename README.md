@@ -25,6 +25,9 @@ cargo build --release
 ./target/release/tankobon serve --listen 127.0.0.1:4567 --data ./data
 ```
 
+**tankobon has no accounts of its own.** As started above, whoever reaches the address can do everything, so keep it on your own
+computer or put a sign-in in front. [docs/AUTH.md](docs/AUTH.md) shows how a proxy can let some people in to read only.
+
 `sh tools/check.sh` runs every gate (format, clippy, tests, the web checks and build).
 
 ## License

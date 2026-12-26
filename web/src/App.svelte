@@ -17,21 +17,24 @@
   import Shares from "./views/Shares.svelte";
   import Guest from "./views/Guest.svelte";
   import { incognito } from "./lib/api.js";
-  import { guest } from "./lib/base.js";
+  import { guest, viewer } from "./lib/base.js";
   import { updates, watch as watchUpdates } from "./lib/updates.svelte.js";
 
-  const places = [
+  const everywhere = [
     { name: "library", label: "Library", href: "/library" },
     { name: "updates", label: "Updates", href: "/updates" },
     { name: "history", label: "History", href: "/history" },
     { name: "browse", label: "Browse", href: "/browse" },
     { name: "more", label: "More", href: "/more" },
   ];
+  // An account that only reads gets the pages it can use.
+  const readable = ["library", "updates", "series", "read", "more"];
+  const places = everywhere.filter((p) => !viewer.readonly || readable.includes(p.name));
 
   const r = $derived(route.current);
   let hidden = $state(incognito());
   // Updates' badge and an update's progress are followed for as long as the app is open.
-  $effect(() => (guest ? undefined : watchUpdates()));
+  $effect(() => (guest || viewer.readonly ? undefined : watchUpdates()));
   /** The badge on a place: new chapters not yet seen in Updates. @param {string} name */
   const badge = (name) => (name === "updates" && updates.unseen > 0 ? (updates.unseen > 99 ? "99+" : String(updates.unseen)) : "");
   // A series page belongs to the Library place.
@@ -62,7 +65,9 @@
     </nav>
     <main>
       {#if hidden}<a class="incognito label" href="/more">Incognito · History is paused</a>{/if}
-      {#if r.name === "library"}
+      {#if viewer.readonly && !readable.includes(r.name)}
+        <div class="empty"><h2>Not for this account</h2><p>It can read the library, not change it. <a href="/library">Back to the library</a></p></div>
+      {:else if r.name === "library"}
         <Library />
       {:else if r.name === "series"}
         {#key r.params.id}<Series id={Number(r.params.id)} />{/key}

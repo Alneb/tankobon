@@ -2,10 +2,11 @@
 //! bytes go from the archive to the response without passing through the store.
 
 use crate::AppState;
-use axum::Json;
+use crate::auth::Access;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
 use serde::Deserialize;
 use serde::de::Deserializer;
 use serde_json::{Value, json};
@@ -69,8 +70,20 @@ pub(crate) async fn with_store<T: Send + 'static>(
     .map_err(ApiError::from)
 }
 
-pub async fn library(State(st): State<AppState>) -> ApiResult<Json<Value>> {
-    let items = with_store(&st, |s| s.library(now())).await?;
+/// `GET /api/me`: what whoever is asking may do.
+pub async fn me(Extension(access): Extension<Access>) -> Json<Value> {
+    Json(json!({ "access": match access { Access::Full => "full", Access::Read => "read" } }))
+}
+
+pub async fn library(State(st): State<AppState>, Extension(access): Extension<Access>) -> ApiResult<Json<Value>> {
+    let mut items = with_store(&st, |s| s.library(now())).await?;
+    if access == Access::Read {
+        // How far the owner is, is the owner's.
+        for i in &mut items {
+            (i.unread, i.new, i.bookmarks, i.started) = (0, 0, 0, false);
+            (i.last_read_at, i.next_chapter) = (None, None);
+        }
+    }
     Ok(Json(json!({ "series": items })))
 }
 
@@ -80,8 +93,8 @@ pub async fn scan(State(st): State<AppState>) -> ApiResult<Json<Value>> {
     Ok(Json(serde_json::to_value(rep).unwrap_or_default()))
 }
 
-pub async fn series(State(st): State<AppState>, Path(id): Path<i64>) -> ApiResult<Json<Value>> {
-    let (series, chapters, src) = with_store(&st, move |s| {
+pub async fn series(State(st): State<AppState>, Extension(access): Extension<Access>, Path(id): Path<i64>) -> ApiResult<Json<Value>> {
+    let (series, mut chapters, src) = with_store(&st, move |s| {
         let series = s.series(id)?;
         // An online series' source, if its extension is still installed.
         let src = match &series {
@@ -91,7 +104,13 @@ pub async fn series(State(st): State<AppState>, Path(id): Path<i64>) -> ApiResul
         Ok((series, s.chapters(id)?, src))
     })
     .await?;
-    let series = series.ok_or_else(|| not_found("series"))?;
+    let mut series = series.ok_or_else(|| not_found("series"))?;
+    if access == Access::Read {
+        series.chapter_view = None;
+        for c in &mut chapters {
+            (c.read, c.bookmarked, c.last_page, c.last_read_at) = (false, false, 0, None);
+        }
+    }
     let source = src.map(|r| json!({ "name": r.name, "lang": r.lang, "base_url": r.base_url }));
     Ok(Json(json!({ "series": series, "chapters": chapters, "source": source })))
 }
@@ -101,8 +120,14 @@ pub struct Limit {
     limit: Option<i64>,
 }
 
-pub async fn updates(State(st): State<AppState>, Query(q): Query<Limit>) -> ApiResult<Json<Value>> {
-    let items = with_store(&st, move |s| s.updates(q.limit.unwrap_or(200))).await?;
+pub async fn updates(State(st): State<AppState>, Extension(access): Extension<Access>, Query(q): Query<Limit>) -> ApiResult<Json<Value>> {
+    let mut items = with_store(&st, move |s| s.updates(q.limit.unwrap_or(200))).await?;
+    if access == Access::Read {
+        for i in &mut items {
+            (i.read, i.last_page, i.read_seconds) = (false, 0, 0);
+        }
+        return Ok(Json(json!({ "chapters": items, "unseen": 0 })));
+    }
     let unseen = crate::updates::unseen(&st).await?;
     Ok(Json(json!({ "chapters": items, "unseen": unseen })))
 }

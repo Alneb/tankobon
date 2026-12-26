@@ -8,7 +8,7 @@
   //   the chapter read.
   // - The reading mode belongs to the series; everything else is this browser's.
   import { api, pageUrl, chLabel, widthFor } from "../lib/api.js";
-  import { base, guest } from "../lib/base.js";
+  import { base, ownReading } from "../lib/base.js";
   import { navigate } from "../lib/router.svelte.js";
   import Icon from "../lib/Icon.svelte";
   import Sheet from "../lib/Sheet.svelte";
@@ -692,7 +692,7 @@
         <span class="t">{series?.title}</span>
         <span class="c">{current?.name}</span>
       </button>
-      {#if !guest}<button class={["btn", "icon", "ghost", { lit: current?.bookmarked }]} onclick={async () => { if (!current) return; const on = !current.bookmarked; current.bookmarked = on; try { await api.bookmark(current.id, on); say(on ? "Bookmarked" : "Bookmark removed"); } catch { current.bookmarked = !on; } }} aria-pressed={!!current?.bookmarked} aria-label="Bookmark this chapter" title="Bookmark this chapter"><Icon name="bookmark" /></button>{/if}
+      {#if !ownReading()}<button class={["btn", "icon", "ghost", { lit: current?.bookmarked }]} onclick={async () => { if (!current) return; const on = !current.bookmarked; current.bookmarked = on; try { await api.bookmark(current.id, on); say(on ? "Bookmarked" : "Bookmark removed"); } catch { current.bookmarked = !on; } }} aria-pressed={!!current?.bookmarked} aria-label="Bookmark this chapter" title="Bookmark this chapter"><Icon name="bookmark" /></button>{/if}
       <button class="btn icon ghost wideonly" onclick={fullscreen} aria-label={isFull ? "Leave full screen" : "Full screen"} title="Full screen (F)"><Icon name={isFull ? "shrink" : "expand"} /></button>
     </header>
 

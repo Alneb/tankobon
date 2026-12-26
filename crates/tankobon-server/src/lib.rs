@@ -12,6 +12,7 @@ use tankobon_store::{Store, SyncReport};
 mod ahead;
 mod answers;
 mod api;
+pub mod auth;
 pub mod cleanup;
 pub mod downloads;
 pub mod events;
@@ -59,6 +60,8 @@ pub struct AppState {
     pub cleanup: Arc<cleanup::Cleanup>,
     /// Which chapters already queued the ones after them.
     pub ahead: Arc<ahead::Ahead>,
+    /// How it is known who is asking.
+    pub auth: Arc<auth::Auth>,
 }
 
 impl AppState {
@@ -82,6 +85,7 @@ impl AppState {
             shares: Arc::new(shares::Guard::new(side.join("share-unlock.key"))),
             cleanup: Arc::default(),
             ahead: Arc::default(),
+            auth: Arc::default(),
             events,
             default_repos: Arc::default(),
         }
@@ -91,6 +95,11 @@ impl AppState {
     /// Repositories offered until the owner saves a list; only `https://` addresses are kept.
     pub fn with_default_repos(mut self, urls: Vec<String>) -> Self {
         self.default_repos = Arc::new(urls.into_iter().filter(|u| u.starts_with("https://") && u.len() <= 500).collect());
+        self
+    }
+
+    pub fn with_auth(mut self, auth: auth::Auth) -> Self {
+        self.auth = Arc::new(auth);
         self
     }
 
@@ -139,6 +148,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(|| async { "ok" }))
         .route("/api/about", get(about))
+        .route("/api/me", get(api::me))
         .route("/api/library", get(api::library))
         .route("/api/library/scan", post(api::scan))
         .route("/api/updates", get(api::updates))
@@ -197,6 +207,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/sources/{id}/thumb", get(sources::thumb))
         .merge(suwayomi::routes())
         .fallback(web::serve)
+        .layer(axum::middleware::from_fn_with_state(state.clone(), auth::check))
         .with_state(state)
 }
 

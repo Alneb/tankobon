@@ -3,6 +3,7 @@
   import { api, coverUrl, chLabel, when, plain } from "../lib/api.js";
   import { navigate } from "../lib/router.svelte.js";
   import Icon from "../lib/Icon.svelte";
+  import { viewer } from "../lib/base.js";
   import CategoryPicker from "../lib/CategoryPicker.svelte";
   import Sheet from "../lib/Sheet.svelte";
   import ShareList from "../lib/ShareList.svelte";
@@ -173,7 +174,7 @@
   // Downloads (online series): follow the queue while this page is open; a chapter leaving it was downloaded
   // (or taken out), so the list is loaded again to show it.
   let downloading = $state(false);
-  $effect(() => (online ? watch() : undefined));
+  $effect(() => (online && !viewer.readonly ? watch() : undefined));
   /** @type {Set<number>} */
   let wasQueued = new Set();
   $effect(() => {
@@ -301,6 +302,7 @@
     {:else if chapters.length}
       <a class="btn go" href="/read/{chapters[0].id}">Read again from the start</a>
     {/if}
+    {#if !viewer.readonly}
     {#if online && !series.in_library}
       <button class="btn primary" onclick={toggleLibrary}>Add to library</button>
     {:else}
@@ -313,6 +315,7 @@
       <a class="btn icon" href="/browse/search?migrate={series.id}&q={encodeURIComponent(series.title)}" aria-label="Move to another source" title="Move to another source"><Icon name="migrate" /></a>
     {/if}
     <button class="btn icon" onclick={() => (shareSheet = true)} aria-label="Share with a link" title="Share with a link"><Icon name="share" /></button>
+    {/if}
     {#if site}<a class="btn icon" href={site} target="_blank" rel="noopener noreferrer" aria-label="Open the site" title="Open the site"><Icon name="browse" /></a>{/if}
   </div>
   {#if note}<p class="note" role="status">{note}</p>{/if}
@@ -330,7 +333,7 @@
   {#if series.genres.length}
     <ul class="genres">{#each series.genres as g (g)}<li class="label">{g}</li>{/each}</ul>
   {/if}
-  {#if online && series.in_library}
+  {#if online && series.in_library && !viewer.readonly}
     <button class="upd" onclick={() => (updSheet = true)} title="How often it is checked, and downloading its new chapters">
       <Icon name="refresh" size={14} />
       <span>
@@ -355,10 +358,10 @@
       {/if}
       <button class="btn icon" onclick={() => (selected = null)} aria-label="Stop selecting"><Icon name="close" /></button>
     {:else}
-      <button class="btn icon" onclick={() => (selected = new Set())} aria-label="Select chapters" title="Select chapters"><Icon name="select" /></button>
+      {#if !viewer.readonly}<button class="btn icon" onclick={() => (selected = new Set())} aria-label="Select chapters" title="Select chapters"><Icon name="select" /></button>{/if}
       <button class="btn icon" onclick={() => setView({ desc: !view.desc })} aria-label={view.desc ? "Show oldest first" : "Show newest first"} title={view.desc ? "Newest first" : "Oldest first"}><Icon name={view.desc ? "down" : "up"} /></button>
-      {#if online}<button class="btn icon" onclick={() => (downloading = true)} aria-label="Download chapters" title="Download chapters"><Icon name="download" /></button>{/if}
-      <button class="btn icon" onclick={refresh} disabled={refreshing} aria-label={online ? "Look for new chapters" : "Scan the folder again"} title={online ? "Look for new chapters" : "Scan the folder again"}><Icon name="refresh" /></button>
+      {#if online && !viewer.readonly}<button class="btn icon" onclick={() => (downloading = true)} aria-label="Download chapters" title="Download chapters"><Icon name="download" /></button>{/if}
+      {#if !viewer.readonly}<button class="btn icon" onclick={refresh} disabled={refreshing} aria-label={online ? "Look for new chapters" : "Scan the folder again"} title={online ? "Look for new chapters" : "Scan the folder again"}><Icon name="refresh" /></button>{/if}
       <button class={["btn icon", { dot: filtering(view) }]} onclick={() => (panel = true)} aria-label="Filter, sort and display" title="Filter, sort and display"><Icon name="filter" /></button>
     {/if}
   </div>
@@ -503,7 +506,7 @@
               </span>
               <span class="label st {status(c).cls}">{status(c).text}</span>
             </a>
-            {#if online}{@render dlButton(c, dlState(c))}{/if}
+            {#if online && !viewer.readonly}{@render dlButton(c, dlState(c))}{/if}
           {/if}
         </li>
 {/snippet}
