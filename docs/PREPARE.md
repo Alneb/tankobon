@@ -4,7 +4,9 @@ Volumes as they are obtained (CBZ, ZIP, CBR, RAR, or folders of pages) become on
 `ComicInfo.xml` and a title. Nothing is written before the plan has been reviewed. The screen is More › Prepare; chapters
 downloaded from a source are never converted.
 
-    tankobon serve --raw /path/to/raw ...        (or TANKOBON_RAW)
+```sh
+tankobon serve --raw /path/to/raw …   # or TANKOBON_RAW
+```
 
 The raw folder is only read; mount it read-only if you like. No request can name a path outside it, not even through a link.
 
@@ -53,15 +55,16 @@ Pages before the first mark (cover, contents) become a chapter just below it, su
   their pages when numbers change.
 
 **Titles** are looked up as the folder is opened (this can be turned off) on Wikipedia, MangaDex and Fandom, in that order: "List of X
-chapters" exists only under the exact name, while a search on MangaDex also finds namesakes. They are offered, not filled in: one
+chapters" exists only under the exact name, while a search on MangaDex also finds namesakes. Words such as "Definitive Edition" are left out of
+the name. When a site does not answer, the screen says so. They are offered, not filled in: one
 button fills the empty ones, and *Chapter titles* shows each source's title for every chapter, to choose from or to write by hand. A
 list or a web page can be pasted, another name looked up, and text replaced in all titles. Only the series' name is sent. The titles
 a job is queued with are remembered for that series.
 
 Shift-click a chapter's box to leave out, or take back, every chapter since the last one clicked.
 
-Reading contents pages: grey, twice the size, more contrast. Sharpening, which coldstore also does, was measured on 16 drawn faint pages
-(192 lines): 168 lines read without it, 115 with it, so it was left out.
+A contents page is read in grey, at twice the size and with more contrast. Sharpening it as well was measured and left out: on 16 drawn,
+faint pages (192 lines), 168 lines were read without it and 115 with it.
 
 ## Conversion
 
@@ -79,6 +82,19 @@ An exact method wins unless a lossy one is more than 5 % smaller. **A page never
 original is kept, as it is when `cjxl` fails on it (counted in the job's result). Effort matters for lossless pages: low effort
 can come out larger than the PNG, and then the PNG is kept.
 
+**What to expect.** Four pages from each of three colour releases in lossy WebP, against the WebP:
+
+| Method | One Piece v105 | One Piece, Definitive v3 | Aposimz v1 |
+|---|---|---|---|
+| **modular, distance 1, effort 9** (the default) | 67 % | 67 % | 104 %, so kept as it was |
+| modular, distance 1, effort 4 | 80 % | 83 % | 134 % |
+| VarDCT, distance 1, effort 7 | 78 % | 80 % | 126 % |
+| VarDCT, distance 1.5, effort 7 | 63 % | 64 % | 104 % |
+| VarDCT, distance 2, effort 7 | 53 % | 54 % | 90 % |
+
+Distance 1 is meant to look the same as the original; a larger one gives up some of that for size. Effort 9 took about seven times as
+long as effort 4.
+
 One method for every page can be chosen instead. Pages can also be made faster to open, or to show while they load; both cost some size.
 
 ## The job
@@ -95,8 +111,5 @@ One method for every page can be chosen instead. Pages can also be made faster t
 ## Not done
 
 - Contents pages are read in English only; other languages often still work, since numbers matter most.
-- No RAR has been tried yet.
+- CBR and RAR are supported but have not been tried with a real file.
 - What kind a page in a RAR is, is known only once it is unpacked, so the preview cannot say.
-
-This is the Manga tab of coldstore, by the same author, moved here. Differences: no Python, `djxl` or `dwebp`; chapters are
-recognised by number, not by whole file name; pages without a chapter mark are no longer dropped; a run looks nothing up online.

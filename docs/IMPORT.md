@@ -1,20 +1,25 @@
 # Coming from Suwayomi or Mihon
 
-Make a backup there (Settings, Backup; a `.tachibk` file), then:
+Make a backup there (a `.tachibk` file; Suwayomi also makes them on its own). Stop tankobon, then:
 
 ```sh
-tankobon import backup.tachibk --data ./data --dry-run   # says what it would do
-tankobon import backup.tachibk --data ./data
+podman run --rm -v ./data:/data -v ./backup.tachibk:/backup.tachibk:ro \
+  ghcr.io/alneb/tankobon:latest import /backup.tachibk --dry-run
 ```
 
-Or let the first start do it: `TANKOBON_IMPORT_FROM` names a folder of backups, such as Suwayomi's `backups/`, mounted
-read-only. The newest is imported once; `imported-from` in the data folder says which. Delete that file to import again.
+`--dry-run` only says what would happen; run it again without it to import. Outside a container it is
+`tankobon import backup.tachibk --data ./data`.
 
-- **What comes over:** the library, categories, and for each chapter whether it is read or bookmarked, the page, when you last read
-  it and for how long.
-- **Nothing is taken away.** What tankobon already knows stays; read on either side is read. Importing again is harmless.
-- **Local series** are known by their folder and file names, so they need the same names in tankobon's library folder. The order does
-  not matter: import first or put the folders there first.
-- **Online series** need their source's extension. The import lists the ones that are missing; install them in Browse, Extensions.
-  A source that no longer exists stays readable for what is on disk, and the series can be moved to another source.
-- **Not yet:** the chapters Suwayomi downloaded, trackers, and the settings of sources.
+**At the first start instead:** mount the folder with your backups read-only and name it in `TANKOBON_IMPORT_FROM`. The newest is
+imported once; the file `imported-from` in the data folder says which. Delete that file to import again.
+
+## What comes over
+
+- The library, its categories, and for each chapter whether it is read or bookmarked, the page you were on, when you last read it
+  and for how long.
+- What tankobon already knows stays, and read on either side is read, so importing again is harmless.
+- **Local series** are found by folder and file name. Use the same library folder, or the same names in a new one.
+- **Online series** need their source's extension. The import lists those missing; install them in Browse › Extensions. If a
+  source no longer exists, move the series to another one.
+
+**Not imported:** chapters Suwayomi downloaded, trackers, and the settings of sources.

@@ -1,8 +1,17 @@
-# The extension sidecar
+# The extension helper
 
 Online sources are Tachiyomi-family extensions: Android code that only a JVM can run. tankobon runs them in a separate
-process, the **sidecar** (`bridge/`, Kotlin), so the server itself stays small and the JVM's memory is spent only while
+process, the helper or **sidecar** (`bridge/`, Kotlin), so the server itself stays small and the JVM's memory is spent only while
 an online source is in use.
+
+## Building
+
+The container image has it. Otherwise, with a JDK 25:
+
+```sh
+(cd bridge && ./gradlew dist)      # writes bridge/build/bridge
+tankobon serve --bridge bridge/build/bridge …
+```
 
 ## Life cycle
 
@@ -105,7 +114,7 @@ Scripts run as non-strict global code, as on Android, because packed scripts rel
 contexts together have 64 MB, and at most 64 contexts can be open at once. When the sidecar exits, its contexts are
 dropped. `QuickJs.set`, which exposes a Java object to a script, can't cross between processes, so it throws.
 
-## Fetch plans: tried, not kept (2026-12-21)
+## Tried and not kept: fetching images without it
 
 The idea was for the server to fetch covers and chapter pages in Rust, so that reading and downloading wouldn't need
 the JVM, whenever a source's HTTP client adds nothing beyond a plain GET with its headers. In a sample of 15 Keiyoushi

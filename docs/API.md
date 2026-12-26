@@ -1,7 +1,7 @@
 # HTTP API
 
-tankobon's own API, used by its web UI. JSON in and out; times are seconds since 1970. The Suwayomi-compatible
-GraphQL API comes later and lives at `/api/graphql`.
+tankobon's own API, which its web UI uses. JSON in and out; times are seconds since 1970. It may still change between versions.
+Apps made for Suwayomi use [its API](#suwayomis-api) instead. Who may ask for what: [Signing in](AUTH.md).
 
 | route | answer |
 |---|---|
@@ -53,12 +53,21 @@ GraphQL API comes later and lives at `/api/graphql`.
 | `GET /api/extensions/{pkg}/icon` | its icon, fetched by the server from the address its repository gives and cached |
 | `GET /api/sources` | `{bridge, sources: [{id, pkg, name, lang, base_url, supports_latest, configurable, pinned, last_used_at, nsfw}]}`; `id` is a **string** (64-bit) |
 | `PUT /api/sources/{id}/pin` | `{on}` |
-| `GET /api/sources/{id}/browse?kind=popular\|latest&page=` | `{mangas: [Manga], has_next_page, library: {url: series id}}` (shapes in `docs/BRIDGE.md`); `library` marks results already in the library |
+| `GET /api/sources/{id}/browse?kind=popular\|latest&page=` | `{mangas: [Manga], has_next_page, library: {url: series id}}` (shapes in [BRIDGE.md](BRIDGE.md#wire)); `library` marks results already in the library |
 | `POST /api/sources/{id}/search` | `{query, page?, filters?, global?}` → same; `filters` are changes by position; `global: true` (a search across sources) leaves the source's "last used" alone |
 | `GET /api/sources/{id}/filters` | the source's filter list |
 | `POST /api/sources/{id}/series` | `{manga, fresh?}` → `{source, manga, chapters, library}` (`library`: its id when in the library): the series as its source has it, remembered for 15 minutes unless `fresh` (browse, search and filters are remembered too: `BRIDGE.md`) |
 | `POST /api/sources/{id}/library` | `{manga, add?}` → `{series_id, new_chapters, …}`: keeps a browsed series and its chapters, in the library unless `add` is false (reading from Browse) |
 | `GET /api/sources/{id}/thumb?url=&w=` | a browsed series' cover, fetched through the source, shrunk to JPEG and cached |
+| `GET /api/shares?series=` | guest links (all, or one series'), newest first: `{shares: [{token, series_id, series_title, has_password, download, expires_at, created_at, visits, last_visit}], now}` |
+| `POST /api/series/{id}/shares` | `{password?, download?=true, expires_in?}` (seconds, a minute to ten years; absent or null: never) → 201 and the share. The link is `/s/<token>/` |
+| `PATCH /api/shares/{token}` | `{password?, download?, expires_in?}`: each one given changes; `password` `""`/null removes it (a new password ends every unlock); `expires_in: null` never expires |
+| `DELETE /api/shares/{token}` | removes the link at once |
+| `GET /api/chapters/{id}/file` | a chapter on disk as a file: the CBZ as it is, a folder chapter zipped as a CBZ |
+
+Errors are `{error}` with a matching status. Any other `/api/…` path is a JSON 404; every other path is the web app.
+
+## Downloads
 
 Downloads run 5 sources at once, one chapter at a time per source. A page is tried 3 more times (2, 4, 8 s apart; the
 first failure lists the pages again, as image addresses expire); a chapter whose page still fails is marked failed and
@@ -67,13 +76,6 @@ from the cache, not fetched again.
 
 Errors from a source come back as 502 with its message (`HTTP 503`, `the site did not answer in time`, …), 504 when it
 takes too long, 501 when the source cannot do that.
-| `GET /api/shares?series=` | guest links (all, or one series'), newest first: `{shares: [{token, series_id, series_title, has_password, download, expires_at, created_at, visits, last_visit}], now}` |
-| `POST /api/series/{id}/shares` | `{password?, download?=true, expires_in?}` (seconds, a minute to ten years; absent or null: never) → 201 and the share. The link is `/s/<token>/` |
-| `PATCH /api/shares/{token}` | `{password?, download?, expires_in?}`: each one given changes; `password` `""`/null removes it (a new password ends every unlock); `expires_in: null` never expires |
-| `DELETE /api/shares/{token}` | removes the link at once |
-| `GET /api/chapters/{id}/file` | a chapter on disk as a file: the CBZ as it is, a folder chapter zipped as a CBZ |
-
-Errors are `{error}` with a matching status. Any other `/api/…` path is a JSON 404; every other path is the web app.
 
 ## Library updates
 
@@ -126,7 +128,7 @@ in their browser.
 
 ## Prepare
 
-For the owner only (PREPARE.md). `path` is under the raw folder. 503 without `--raw`.
+For full access only ([Prepare](PREPARE.md)). `path` is under the raw folder. 503 without `--raw`.
 
 | Request | Answer |
 |---|---|
@@ -148,7 +150,7 @@ Events: `prepare` (progress), `prepare-jobs` (the queue changed).
 
 ## Suwayomi's API
 
-For apps made for Suwayomi (`crates/tankobon-server/src/suwayomi.rs`). It covers what the clients tried so far ask for, not the
+For apps made for Suwayomi (`crates/tankobon-server/src/suwayomi.rs`). It covers what the apps tried so far ask for, not the
 whole schema; introspection shows what there is.
 
 - `POST /api/graphql`: queries `aboutServer`, `categories`, `category`, `sources`, `source`, `mangas`, `manga`, `chapters`,

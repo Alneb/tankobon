@@ -1,28 +1,50 @@
 # Installing
 
-    podman build -t tankobon .
-    podman run -d --name tankobon -p 127.0.0.1:4567:4567 \
-      -v ./data:/data -v ./library:/library tankobon
+```sh
+mkdir -p data library
+podman run -d --name tankobon -p 127.0.0.1:4567:4567 \
+  -v ./data:/data -v ./library:/library ghcr.io/alneb/tankobon:latest
+```
 
-It runs as user 1000, which must own both folders. The root file system can be read-only; give it a `/tmp`.
+Docker takes the same command. The image has everything: the server, Java for extensions, and Prepare's programs.
+
+It runs as user 1000, who must be able to write to both folders; `--user` changes that. With rootless podman, add
+`--userns=keep-id:uid=1000,gid=1000`. The root file system can be read-only (`--read-only`), with a writable `/tmp`.
 
 | Path | Holds |
 |---|---|
 | `/data` | the index (`tankobon.db`), extensions, caches |
-| `/library` | the series folders ([LAYOUT.md](LAYOUT.md)): the part to back up first |
-| `/raw` | optional, read-only: raw volumes for Prepare. Add `-v /path/to/raw:/raw:ro -e TANKOBON_RAW=/raw` |
+| `/library` | the series ([The library on disk](LAYOUT.md)). Back this up first |
+| `/raw` | optional, read-only: raw volumes for [Prepare](PREPARE.md) |
 
-As started above there is no sign-in: anyone who reaches the address can do everything. To put it behind a proxy, give the command
-yourself ([AUTH.md](AUTH.md)):
+## Signing in
 
-    podman run ... tankobon serve --listen 0.0.0.0:4567 --auth proxy --trusted-proxy 10.0.0.2/32
+As started above there is none: whoever reaches the address can do everything. Behind a proxy that signs people in, give the
+command yourself ([Signing in](AUTH.md)):
 
-Other settings: `TANKOBON_EXTENSION_REPOS` (repository addresses to start with, comma-separated) and `TANKOBON_FLARESOLVERR`,
-`TANKOBON_IGNORE` (folders in the library that are not series, comma-separated) and `TANKOBON_IMPORT_FROM` (a folder of
-backups: the newest is imported at the first start).
+```sh
+podman run … ghcr.io/alneb/tankobon:latest \
+  serve --listen 0.0.0.0:4567 --auth proxy --trusted-proxy 10.0.0.2/32
+```
 
-To bring an existing library over, stop the server and run the import with the same `/data` ([IMPORT.md](IMPORT.md)):
+## Settings
 
-    podman run --rm -v ./data:/data -v ./backup.tachibk:/backup.tachibk:ro tankobon import /backup.tachibk --dry-run
+| Option | Variable | |
+|---|---|---|
+| `--listen` | | address and port; `127.0.0.1:4567` unless given, `0.0.0.0:4567` in the image |
+| `--data` | `TANKOBON_DATA` | the data folder |
+| `--library` | `TANKOBON_LIBRARY` | the library folder |
+| `--raw` | `TANKOBON_RAW` | raw volumes for Prepare |
+| `--bridge`, `--java` | `TANKOBON_BRIDGE`, `TANKOBON_JAVA` | the extension helper and its Java; set in the image |
+| `--flaresolverr` | `TANKOBON_FLARESOLVERR` | a FlareSolverr, for sites behind Cloudflare |
+| | `TANKOBON_EXTENSION_REPOS` | extension repositories to start with: `index.pb` addresses, separated by commas |
+| | `TANKOBON_IGNORE` | folders in the library that are not series, separated by commas |
+| | `TANKOBON_IMPORT_FROM` | a folder of backups; the newest is imported at the first start ([Importing](IMPORT.md)) |
+| `--auth` and its options | | [Signing in](AUTH.md) |
 
-`tankobon health` asks a running server whether it answers; the image's health check uses it.
+## Updating
+
+Pull the image and start the container again. `:latest` follows the main branch once its checks pass; `:sha-…` names one build.
+The index moves to a new version by itself.
+
+`tankobon health` asks a running server whether it answers. The image's health check uses it.

@@ -9,6 +9,7 @@
 # local notes, never published
 /docs/private/
 /docs/memory/
+/docs/scripts/
 
 # editor / tooling state
 /.claude

@@ -1,11 +1,16 @@
-# tankobon docs
+# Documentation
 
-- [INSTALL.md](INSTALL.md): the container image.
-- [ARCHITECTURE.md](ARCHITECTURE.md): the crates and what each owns.
-- [LAYOUT.md](LAYOUT.md): the library on disk.
-- [AUTH.md](AUTH.md): who may do what; signing in through a proxy.
-- [IMPORT.md](IMPORT.md): coming from Suwayomi or Mihon.
-- [PREPARE.md](PREPARE.md): raw volumes into library chapters.
-- [API.md](API.md): the HTTP API.
-- [PERF.md](PERF.md): the memory budget and what was measured.
-- [CREDITS.md](CREDITS.md): what tankobon builds on.
+**Using it**
+- [Installing](INSTALL.md): the container, its folders and its settings
+- [Signing in](AUTH.md): who may do what, behind a proxy
+- [Coming from Suwayomi or Mihon](IMPORT.md): importing a backup
+- [Prepare](PREPARE.md): raw volumes into chapters
+- [The library on disk](LAYOUT.md): folder and file names
+
+**How it works**
+- [Architecture](ARCHITECTURE.md): the parts and what each owns
+- [HTTP API](API.md): its own, guest links, and Suwayomi's
+- [The extension helper](BRIDGE.md): how extensions run
+- [Memory](PERF.md): what was measured
+- [Vendored code](../bridge/VENDORED.md): what comes from Suwayomi, and how to update it
+- [Credits](CREDITS.md)

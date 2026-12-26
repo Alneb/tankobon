@@ -1,39 +1,53 @@
 # tankobon
 
-A self-hosted manga server, written in Rust, with a web reader of its own.
+A self-hosted manga server with its own web reader, written in Rust.
 
 > **Status: early.** Everything below works, but it has not been used for long yet.
 
-What it is:
-
-- **Light.** One process and one SQLite file. A few megabytes of memory at rest, not a Java heap. Sources that
-  only exist as Tachiyomi extensions run in a small helper that starts when needed and stops when idle.
-- **The files are the truth.** A library of plain folders of `Chapter NNN - Title.cbz` files, each with a
-  `ComicInfo.xml`, which Komga, Kavita and Mihon's local source read too. The database is only an index.
-- **A reader laid out like Mihon's**: library with categories, updates, history, browse and global search,
-  right to left, left to right, vertical and webtoon reading.
-- **Speaks Suwayomi's API**, so clients made for Suwayomi keep working.
-- **Prepares raw volumes**: turns a folder of scanned volumes into per-chapter CBZs with JPEG XL pages, chapter
-  titles and boundaries reviewed before anything is written ([docs/PREPARE.md](docs/PREPARE.md)).
-- **JPEG XL and AVIF pages** everywhere: sent as they are to clients that read them, decoded on the server for the rest.
+- **Reads like Mihon.** A library with categories, updates, history, browse and global search; right to left, left to right,
+  vertical and webtoon reading.
+- **Your files stay plain files.** A folder per series with a CBZ per chapter, which Komga, Kavita and Mihon's local source read
+  too. The database is only an index.
+- **Online sources** through Tachiyomi/Mihon extensions, with library updates and downloads. You choose the extension
+  repository; none is built in.
+- **Works with apps made for Suwayomi**, whose API it speaks, and [imports Suwayomi's and Mihon's backups](docs/IMPORT.md).
+- **Prepares raw volumes**: finds the chapters, looks up their titles and packs each as a CBZ of JPEG XL pages, after you have
+  reviewed the plan ([Prepare](docs/PREPARE.md)).
+- **JPEG XL and AVIF pages** are sent as they are to clients that can show them; JPEG XL is decoded on the server for the rest.
+- **Guest links** open one series to somebody without an account.
+- **Light.** About 15 MB of memory with a small library. Extensions need Java; it runs only while one is in use
+  ([measurements](docs/PERF.md)).
 
 ## Running
 
-[docs/INSTALL.md](docs/INSTALL.md) has the container image, with everything it needs.
+```sh
+mkdir -p data library
+podman run -d --name tankobon -p 127.0.0.1:4567:4567 \
+  -v ./data:/data -v ./library:/library ghcr.io/alneb/tankobon:latest
+```
+
+Then open <http://127.0.0.1:4567>. [Installing](docs/INSTALL.md) has the settings, folder permissions and updates.
+
+**tankobon has no accounts of its own.** Started like this, whoever reaches the address can do everything. Keep it on your own
+computer, or put a sign-in in front: [Signing in](docs/AUTH.md).
 
 ## Building
 
+Rust, and Node 22 for the web UI:
+
 ```sh
-(cd web && npm ci && npm run build)   # the web UI, embedded in the binary
+(cd web && npm ci && npm run build)   # embedded in the binary, so it goes first
 cargo build --release
-./target/release/tankobon serve --listen 127.0.0.1:4567 --data ./data
+./target/release/tankobon serve --data ./data --library ./library
 ```
 
-**tankobon has no accounts of its own.** As started above, whoever reaches the address can do everything, so keep it on your own
-computer or put a sign-in in front. [docs/AUTH.md](docs/AUTH.md) shows how a proxy can let some people in to read only.
+Online sources also need the extension helper ([The extension helper](docs/BRIDGE.md#building)). `sh tools/check.sh` runs every
+check: format, clippy, tests, and the web UI's.
 
-`sh tools/check.sh` runs every gate (format, clippy, tests, the web checks and build).
+## More
+
+[All documentation](docs/INDEX.md) · [What it builds on](docs/CREDITS.md)
 
 ## License
 
-AGPL-3.0-or-later.
+AGPL-3.0-or-later. The parts of `bridge/` taken from Suwayomi keep the MPL-2.0 ([what they are](bridge/VENDORED.md)).

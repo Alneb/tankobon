@@ -1,21 +1,23 @@
 # Architecture
 
-One binary, a Cargo workspace. Crates are added as the steps that need them land; the ones marked *planned* do
-not exist yet.
+One program that serves the API and the web UI, and a helper in Java that it starts when an extension is needed.
 
-| crate | owns |
+| Part | Owns |
 |---|---|
-| `tankobon-core` | domain types: source ids, series keys, chapter numbers (parsed from names, printed for file names), `ComicInfo.xml` |
-| `tankobon-store` | the SQLite index and its migrations |
-| `tankobon-server` | HTTP: the API, the embedded web UI |
-| `tankobon` | the binary and command line |
-| `tankobon-files` *planned* | the library on disk: CBZ/CBR/CB7/folders, page streaming, the decode cache |
-| `tankobon-sources` *planned* | the `Source` trait; the local and MangaDex sources |
-| `tankobon-bridge` + `bridge/` *planned* | the on-demand JVM helper that runs Tachiyomi extensions |
-| `tankobon-jobs` *planned* | downloads, library updates, auto-download |
-| `tankobon-prepare` | raw volumes → per-chapter JPEG XL CBZs (PREPARE.md); knows neither the database nor the network |
-| `tankobon-gql` *planned* | Suwayomi-compatible GraphQL |
-| `tankobon-auth` *planned* | sign-in: password, OIDC, trusted proxy, device tokens |
+| `crates/tankobon` | the program: command line and settings |
+| `crates/tankobon-server` | HTTP: its own API, Suwayomi's, guest links, sign-in, the web UI; downloads, library updates and the Prepare queue |
+| `crates/tankobon-store` | the SQLite index and its migrations |
+| `crates/tankobon-files` | the library on disk: scanning folders, reading and writing CBZs, decoding pages, the page cache |
+| `crates/tankobon-core` | shared types: sources, chapter numbers and how they are read from names, `ComicInfo.xml` |
+| `crates/tankobon-bridge` | starting, asking and stopping the helper; extension repositories; the JavaScript engine for extensions |
+| `crates/tankobon-prepare` | raw volumes into chapters; knows neither the database nor the library's index |
+| `crates/tankobon-import` | reading Suwayomi's and Mihon's backups |
+| `bridge/` | the helper itself, in Kotlin ([The extension helper](BRIDGE.md)) |
+| `web/` | the web UI, in Svelte; built to `web/dist` and embedded in the program |
 
-The web UI (`web/`, Svelte 5 + Vite) is built to `web/dist` and embedded by `tankobon-server/build.rs`; without a
-build the server shows a page saying how to make one.
+- **The library folder is the truth.** The index can be made again from it, except for what only it knows: where you are in each
+  chapter, categories, and online series without downloads.
+- **Only downloads are deleted.** Chapters you put in the library yourself are never changed or removed. *Start over* in Prepare
+  replaces the chapters it made.
+- **Pages** are streamed from the CBZ as they are, and decoded only for a client that cannot show the format.
+- There is no `unsafe` code, and `unwrap` is refused by the checks (`Cargo.toml`, `[workspace.lints]`).
