@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.view.KeyEvent
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -31,6 +32,7 @@ class MainActivity : ComponentActivity() {
     toUpdates.value = savedInstanceState == null && intent.getBooleanExtra(UPDATES, false)
     lifecycleScope.launch {
       repeatOnLifecycle(Lifecycle.State.STARTED) {
+        app.askAccess()
         app.updates.look()
         app.reading.send()
         app.loaded.await()
@@ -51,6 +53,21 @@ class MainActivity : ComponentActivity() {
     if (way == 0 || does == null) return super.onKeyDown(keyCode, event)
     does(way)
     return true
+  }
+
+  override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+    noticePen(event)
+    return super.dispatchTouchEvent(event)
+  }
+
+  override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+    noticePen(event)
+    return super.dispatchGenericMotionEvent(event)
+  }
+
+  private fun noticePen(event: MotionEvent) {
+    val prefs = (application as App).prefs
+    if (!prefs.penSeen && event.getToolType(0) in setOf(MotionEvent.TOOL_TYPE_STYLUS, MotionEvent.TOOL_TYPE_ERASER)) prefs.penSeen = true
   }
 
   // Else the volume's own sound and bar come when the key is let go.

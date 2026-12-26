@@ -88,7 +88,7 @@ private fun Prefs.shownLangs(): Set<String> = langs ?: Locale.getDefault().let {
 @Composable
 fun BrowseScreen(nav: Nav) {
   val app = app
-  val answer = rememberAnswer("sources") { app.net.get<Sources>("/api/sources") }
+  val answer = rememberAnswer("sources", kept = { app.net.kept<Sources>("/api/sources") }) { app.net.getKept<Sources>("/api/sources") }
   var query by rememberSaveable { mutableStateOf("") }
   var langs by rememberSaveable { mutableStateOf(false) }
   val list = rememberLazyListState()
@@ -106,6 +106,9 @@ fun BrowseScreen(nav: Nav) {
         return@Answered
       }
       val shown = remember(a, app.prefs.langs) { a.sources.filter { it.lang in app.prefs.shownLangs() || it.pinned } }
+      if (shown.isEmpty()) {
+        Empty("None of the ${many(a.sources.size, "source")} is in a language you chose.", "Choose languages") { langs = true }
+      }
       val pinned = shown.filter { it.pinned }
       val last = shown.filter { it.lastUsedAt != null && !it.pinned }.sortedByDescending { it.lastUsedAt }.take(3)
       val rest = (shown - pinned.toSet()).groupBy { it.lang }.toSortedMap(compareBy({ it != "all" }, { langName(it) }))

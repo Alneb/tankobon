@@ -96,6 +96,10 @@ fun SeriesScreen(nav: Nav, id: Long) {
     val page = answer.value
     val chapters = remember(page, places) { page?.chapters.orEmpty().map { it.at(places[it.id]) } }
 
+    // Most open the chapter they are at.
+    val soon = remember(chapters) { toRead(chapters) }
+    LaunchedEffect(soon?.id) { soon?.let { app.ahead.warm(it) } }
+
     suspend fun mark(some: Collection<Long>, read: Boolean) {
       if (guest) return app.reading.mark(id, some, read)
       app.net.post("/api/chapters/read") {

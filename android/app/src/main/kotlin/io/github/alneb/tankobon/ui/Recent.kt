@@ -34,7 +34,7 @@ import io.github.alneb.tankobon.Eink
 import io.github.alneb.tankobon.Event
 import io.github.alneb.tankobon.Events
 import io.github.alneb.tankobon.UpdateStatus
-import java.io.IOException
+import io.github.alneb.tankobon.quietly
 import kotlinx.coroutines.delay
 
 /** Chapters by day. `folded`: several of one series on a day are one row, until it is tapped. */
@@ -144,21 +144,6 @@ fun UpdatesScreen(nav: Nav) {
     Sheet({ troubles = false }, "Problems") {
       for (t in status?.last?.errors.orEmpty()) Line(t.title, "${t.sourceName}: ${t.error}", onClick = { troubles = false; nav.go(Spot.Series(t.seriesId)) })
     }
-  }
-}
-
-/** Asks for something nobody waits for. */
-suspend fun quietly(what: suspend () -> Unit) {
-  try {
-    what()
-  } catch (_: IOException) {
-    // Next time.
-  } catch (_: io.github.alneb.tankobon.Refused) {
-    // The same.
-  } catch (_: io.github.alneb.tankobon.SignedOut) {
-    // The screen says so.
-  } catch (_: IllegalArgumentException) {
-    // An answer of another version.
   }
 }
 

@@ -17,7 +17,18 @@ The app asks for the server's address. When the server answers, that is all. Whe
 Either way the app keeps the proxy's cookie, as a browser does. Where the proxy gives out tokens for apps, a token can be pasted instead; it is sent as the
 password of Basic authentication, with the user `token`.
 
-An account that may only read keeps what it reads on the device, as in the web UI.
+An account that may only read keeps what it reads on the device, as in the web UI, and has no *Browse* and no *History*.
+The app asks again what the account may do whenever it is opened.
+
+## Reading
+
+- **Chapters follow each other** (`ui/Reel.kt`). The next one is put behind the open one as soon as that is opened, and
+  the one before in front of it near its beginning, so a turn or a scroll goes over the border like over any other. The
+  reader stops only where chapters are missing, at the last one, or with *Stop between chapters*.
+- **Pages come ahead of the reader** (`ui/Pages.kt`, `Ahead.kt`): five are decoded, and the next forty, over into the
+  following chapters, are fetched to a cache of 2 GB on the device; eight where the connection is metered. A series'
+  screen already fetches the first pages of the chapter to go on with.
+- A page that is zoomed in on is decoded again with all its detail. The slider shows the page it would go to.
 
 ## Without a connection
 
@@ -49,9 +60,10 @@ refreshes as it does by itself.
 
 ## Notes on pages
 
-In the reader, the pen in the upper bar starts writing on the pages, on any device. A pen writes, its other end or its
-button erases, and a finger still turns pages with a swipe; where no pen was seen, a finger writes. *More › Notes* lists
-every page with something written on it.
+In the reader, the pen in the upper bar starts writing on the pages. It is there on devices with a pen: those with a
+digitizer of its own, and any other once a pen has touched its screen. The pen writes, its other end or its button
+erases, and a finger still turns pages with a swipe, or writes when the hand in the bar is on. *More › Notes* lists every
+page with something written on it.
 
 On a BOOX the line under the pen is drawn by the screen itself (`QuickInk.kt`), as in its own notes app, and the app's
 lasting copy follows when the pen rests. That needs the app on the BOOX's list, which *Settings* offers to ask for;

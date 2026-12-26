@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.view.InputDevice
 import androidx.core.app.NotificationCompat
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -41,6 +42,7 @@ class App : Application(), SingletonImageLoader.Factory {
   val reading by lazy { Reading(this, net, prefs) }
   val offline by lazy { Offline(this, net, prefs) }
   val notes by lazy { Notes(this, net, prefs) }
+  val ahead by lazy { Ahead(this) }
   val updates by lazy { AppUpdate(this) }
 
   /** Work that outlives a screen: the last place read, a chapter wanted. */
@@ -85,6 +87,15 @@ class App : Application(), SingletonImageLoader.Factory {
     }
   }
 
+  /** What this person may do can change after they came in. */
+  suspend fun askAccess() = quietly {
+    if (prefs.server != null) net.get<Me>("/api/me").access.let { if (it != prefs.access) prefs.access = it }
+  }
+
+  /** Whether something can write on the screen as a pen does. */
+  val hasPen: Boolean get() = prefs.penSeen || digitizer
+  private val digitizer by lazy { penAmong(InputDevice.getDeviceIds().toList().mapNotNull { InputDevice.getDevice(it)?.sources }, Eink.boox) }
+
   /** Every six hours, whether there are new chapters; not at all when the person does not want to know. */
   fun lookForChapters() {
     val works = WorkManager.getInstance(this)
@@ -105,6 +116,7 @@ class App : Application(), SingletonImageLoader.Factory {
     reading.forget()
     notes.forget()
     net.forget()
+    ahead.forget()
     SingletonImageLoader.get(this).run {
       memoryCache?.clear()
       diskCache?.clear()
@@ -121,7 +133,7 @@ class App : Application(), SingletonImageLoader.Factory {
       add(JxlDecoder.Factory())
       add(AvifPages.Factory())
     }
-    .diskCache { DiskCache.Builder().directory(cacheDir.resolve("pictures")).maxSizeBytes(1L shl 30).build() }
+    .diskCache { DiskCache.Builder().directory(cacheDir.resolve("pictures")).maxSizeBytes(2L shl 30).build() }
     .crossfade(!Eink.on)
     .build()
 
@@ -129,6 +141,14 @@ class App : Application(), SingletonImageLoader.Factory {
     const val NEW = "new"
     const val FETCHING = "fetching"
   }
+}
+
+/** Whether these input devices, by their sources, have a pen among them. Many a phone's touchscreen says it takes one that was
+ *  never sold with it; a real one has a device of its own beside the one for fingers. */
+fun penAmong(sources: List<Int>, boox: Boolean): Boolean {
+  fun Int.has(source: Int) = this and source == source
+  val pens = sources.filter { it.has(InputDevice.SOURCE_STYLUS) }
+  return pens.isNotEmpty() && (boox || sources.any { it.has(InputDevice.SOURCE_TOUCHSCREEN) && !it.has(InputDevice.SOURCE_STYLUS) })
 }
 
 /** Series with chapters that came since the last time, by title. */

@@ -1,5 +1,6 @@
 package io.github.alneb.tankobon
 
+import android.view.InputDevice
 import android.view.KeyEvent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -196,5 +197,13 @@ class RestTest {
     assertEquals(1200, pageWidth(1080))
     assertEquals(2400, pageWidth(5000))
     assertEquals(200, pageWidth(0))
+  }
+
+  @Test fun `a touchscreen that says it takes a pen is not a pen`() {
+    val (finger, pen) = InputDevice.SOURCE_TOUCHSCREEN to InputDevice.SOURCE_STYLUS
+    assertFalse(penAmong(listOf(InputDevice.SOURCE_KEYBOARD, finger or pen), boox = false))
+    assertFalse(penAmong(listOf(finger), boox = true))
+    assertTrue(penAmong(listOf(finger, pen), boox = false))
+    assertTrue(penAmong(listOf(finger or pen), boox = true))
   }
 }

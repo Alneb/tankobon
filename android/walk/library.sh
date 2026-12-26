@@ -25,4 +25,5 @@ chapter "Paper Moon" "Chapter 002" avif 4 800x1200
 chapter "Paper Moon" "Chapter 003" jxl 4 800x1200
 chapter "Paper Moon" "Chapter 005" webp 3 800x1200
 chapter "Tall Tower" "Chapter 001" jpg 4 800x2600
+chapter "Tall Tower" "Chapter 002" jpg 3 800x2600
 rm -rf "$work"

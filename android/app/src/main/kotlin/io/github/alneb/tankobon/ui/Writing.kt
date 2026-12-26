@@ -69,7 +69,6 @@ import io.github.alneb.tankobon.WHOLE
 import io.github.alneb.tankobon.touched
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 /** Black, red, blue. */
 private val INKS = listOf(0xff111111.toInt() to "Black", 0xffc62828.toInt() to "Red", 0xff1d4ed8.toInt() to "Blue")
@@ -101,26 +100,13 @@ fun onScreen(leaf: Leaf, shapes: List<Float>, from: Offset, all: Size, rtl: Bool
   return out
 }
 
-/** The notes of the open chapter, and the pen that writes them. */
-class Desk(private val app: App, private val series: SeriesPage, private val chapter: Chapter, view: View) {
+/** The pen, the same over all chapters in the reader. */
+class Pen(private val app: App, view: View) {
   /** The pages are written on now, not turned by a tap. */
   var on by mutableStateOf(false)
-  var pages by mutableStateOf(app.notes.all.value[chapter.id]?.pages.orEmpty())
-    private set
   var erasing by mutableStateOf(false)
 
-  /** The line being drawn: its page and points. */
-  private var lineOn: Int? = null
-  private val points = ArrayList<Int>()
-  private var drawn by mutableIntStateOf(0)
-
-  /** That line for the app to draw: nothing while a BOOX's screen draws it. */
-  fun line(page: Int): List<Int> = if (drawn >= 0 && page == lineOn && quick?.on != true) points else emptyList()
-  private val before = ArrayDeque<Pair<Int, List<Stroke>>>()
-  var undoes by mutableStateOf(false)
-    private set
-
-  /** Where the pen can write, in the window; where the page lies there, and how wide it is. */
+  /** Where it can write, in the window; where the page lies there, and how wide it is. */
   var area by mutableStateOf<Rect?>(null)
   var corner by mutableStateOf(Offset.Zero)
   var pageWidth by mutableStateOf(0f)
@@ -130,20 +116,41 @@ class Desk(private val app: App, private val series: SeriesPage, private val cha
   var moving by mutableStateOf(false)
   val quick = if (Eink.on) QuickInk.on(view) else null
 
-  /** When the pen was last near: a hand lies on the screen then. */
-  var penAt = Long.MIN_VALUE / 2
-  private var penSeen by mutableStateOf(false)
+  /** When it was last near: a hand lies on the screen then. */
+  var nearAt = Long.MIN_VALUE / 2
 
   private val prefs get() = app.prefs.reader
   val colour get() = prefs.penColour ?: INKS[0].first
   val width get() = prefs.penWidth
-  /** Whether a finger writes as well. Not once there is a pen, unless the person wants it. */
-  val fingers get() = prefs.fingerWrites ?: !(Eink.boox || penSeen)
 
-  fun pen(at: Long) {
-    penAt = at
-    penSeen = true
+  /** Whether a finger writes as well. Not where there is a pen, unless the person wants it. */
+  val fingers get() = prefs.fingerWrites ?: !app.hasPen
+
+  fun use(ink: Int = colour, wide: Int = width) {
+    erasing = false
+    app.prefs.reader = prefs.copy(penColour = ink, penWidth = wide)
   }
+
+  fun useFingers(yes: Boolean) {
+    app.prefs.reader = prefs.copy(fingerWrites = yes)
+  }
+}
+
+/** The notes on a chapter's pages. */
+class Desk(private val app: App, private val series: SeriesPage, private val chapter: Chapter, val pen: Pen) {
+  var pages by mutableStateOf(app.notes.all.value[chapter.id]?.pages.orEmpty())
+    private set
+
+  /** The line being drawn: its page and points. */
+  private var lineOn: Int? = null
+  private val points = ArrayList<Int>()
+  private var drawn by mutableIntStateOf(0)
+
+  /** That line for the app to draw: nothing while a BOOX's screen draws it. */
+  fun line(page: Int): List<Int> = if (drawn >= 0 && page == lineOn && pen.quick?.on != true) points else emptyList()
+  private val before = ArrayDeque<Pair<Int, List<Stroke>>>()
+  var undoes by mutableStateOf(false)
+    private set
 
   private fun set(page: Int, strokes: List<Stroke>) {
     pages = if (strokes.isEmpty()) pages - page else pages + (page to strokes)
@@ -164,7 +171,7 @@ class Desk(private val app: App, private val series: SeriesPage, private val cha
     lineOn = at.page
     points += x
     points += y
-    if (quick?.on != true) drawn++
+    if (pen.quick?.on != true) drawn++
   }
 
   fun finish() {
@@ -172,7 +179,7 @@ class Desk(private val app: App, private val series: SeriesPage, private val cha
     val line = points.toIntArray()
     cancel()
     remember(page)
-    set(page, pages[page].orEmpty() + Stroke(colour, width, line))
+    set(page, pages[page].orEmpty() + Stroke(pen.colour, pen.width, line))
   }
 
   fun cancel() {
@@ -195,30 +202,21 @@ class Desk(private val app: App, private val series: SeriesPage, private val cha
     val (page, strokes) = before.removeLastOrNull() ?: return
     undoes = before.isNotEmpty()
     set(page, strokes)
-    changed++
+    pen.changed++
   }
 
   fun clear(page: Int) {
     if (page !in pages) return
     remember(page)
     set(page, emptyList())
-    changed++
-  }
-
-  fun use(ink: Int = colour, wide: Int = width) {
-    erasing = false
-    app.prefs.reader = prefs.copy(penColour = ink, penWidth = wide)
-  }
-
-  fun useFingers(yes: Boolean) {
-    app.prefs.reader = prefs.copy(fingerWrites = yes)
+    pen.changed++
   }
 }
 
 private val PointerInputChange.pen get() = type == PointerType.Stylus || type == PointerType.Eraser
 
 /** Written on: what the pen does here is taken before the page could be turned or moved by it. */
-fun Modifier.written(desk: Desk, key: Any?, where: () -> List<OnScreen>): Modifier = if (!desk.on) this else pointerInput(desk, key) {
+fun Modifier.written(desk: Desk, key: Any?, where: () -> List<OnScreen>): Modifier = if (!desk.pen.on) this else pointerInput(desk, key) {
   val radius = 10.dp.toPx()
   var writer: PointerId? = null
   var page: OnScreen? = null
@@ -228,20 +226,20 @@ fun Modifier.written(desk: Desk, key: Any?, where: () -> List<OnScreen>): Modifi
     awaitPointerEventScope {
       while (true) {
         val e = awaitPointerEvent(PointerEventPass.Initial)
-        e.changes.firstOrNull { it.pen }?.let { desk.pen(it.uptimeMillis) }
+        e.changes.firstOrNull { it.pen }?.let { desk.pen.nearAt = it.uptimeMillis }
         if (writer == null) {
-          val c = e.changes.firstOrNull { it.changedToDownIgnoreConsumed() && (it.pen || (desk.fingers && e.changes.size == 1)) }
+          val c = e.changes.firstOrNull { it.changedToDownIgnoreConsumed() && (it.pen || (desk.pen.fingers && e.changes.size == 1)) }
           val under = c?.let { where().firstOrNull { s -> Rect(s.at, s.size).contains(c.position) } }
           if (c != null && under != null) {
             writer = c.id
             page = under
             // The other end of the pen, or its button.
-            erases = desk.erasing || c.type == PointerType.Eraser || (c.pen && (e.buttons.isPrimaryPressed || e.buttons.isSecondaryPressed))
+            erases = desk.pen.erasing || c.type == PointerType.Eraser || (c.pen && (e.buttons.isPrimaryPressed || e.buttons.isSecondaryPressed))
             erased = false
             if (erases) erased = desk.erase(under, c.position, radius, true) else desk.draw(under, c.position)
-            desk.quick?.down()
+            desk.pen.quick?.down()
             e.changes.forEach { it.consume() }
-          } else if (e.changes.any { it.pressed } && e.changes[0].uptimeMillis - desk.penAt < PALM_MS) {
+          } else if (e.changes.any { it.pressed } && e.changes[0].uptimeMillis - desk.pen.nearAt < PALM_MS) {
             e.changes.forEach { it.consume() }
           }
           continue
@@ -250,7 +248,7 @@ fun Modifier.written(desk: Desk, key: Any?, where: () -> List<OnScreen>): Modifi
         val on = page!!
         if (c == null) {
           // Its lift got lost: the line is as good as any.
-          if (erases) desk.changed++ else desk.finish()
+          if (erases) desk.pen.changed++ else desk.finish()
           writer = null
           continue
         }
@@ -267,10 +265,10 @@ fun Modifier.written(desk: Desk, key: Any?, where: () -> List<OnScreen>): Modifi
         if (!c.pressed) {
           writer = null
           if (erases) {
-            desk.changed++
+            desk.pen.changed++
           } else {
             desk.finish()
-            desk.quick?.up()
+            desk.pen.quick?.up()
           }
         }
       }
@@ -303,14 +301,14 @@ private fun DrawScope.line(points: List<Int>, colour: Int, width: Int, on: OnScr
 @Composable
 fun Ink(desk: Desk, on: List<Int>, modifier: Modifier, where: DrawScope.() -> List<OnScreen>) {
   val noted = on.filter { it in desk.pages }
-  if (noted.isEmpty() && !desk.on) return
+  if (noted.isEmpty() && !desk.pen.on) return
   val says = if (noted.isEmpty()) Modifier else Modifier.semantics { contentDescription = "Notes on page " + noted.joinToString(" and ") { "${it + 1}" } }
   // A layer of its own: the page below isn't drawn again for every move of the pen.
   Canvas(modifier.graphicsLayer { clip = true }.then(says)) {
     for (s in where()) {
       clipRect(s.at.x, s.at.y, s.at.x + s.size.width, s.at.y + s.size.height) {
         desk.pages[s.page]?.forEach { line(it.points.asList(), it.colour, it.width, s) }
-        desk.line(s.page).takeIf { it.isNotEmpty() }?.let { line(it, desk.colour, desk.width, s) }
+        desk.line(s.page).takeIf { it.isNotEmpty() }?.let { line(it, desk.pen.colour, desk.pen.width, s) }
       }
     }
   }
@@ -318,19 +316,19 @@ fun Ink(desk: Desk, on: List<Int>, modifier: Modifier, where: DrawScope.() -> Li
 
 /** Tells the BOOX where its own line may be, and stops it whenever the app has to draw. */
 @Composable
-fun QuickLine(desk: Desk) {
-  val quick = desk.quick ?: return
+fun QuickLine(pen: Pen) {
+  val quick = pen.quick ?: return
   LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { quick.stop() }
-  LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { desk.changed++ }
+  LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { pen.changed++ }
   DisposableEffect(quick) { onDispose { quick.stop() } }
   // Not under the notification shade or a dialog.
   val front = LocalWindowInfo.current.isWindowFocused
-  LaunchedEffect(desk.on, desk.erasing, desk.moving, desk.area, desk.corner, desk.width, desk.colour, desk.pageWidth, desk.changed, front) {
+  LaunchedEffect(pen.on, pen.erasing, pen.moving, pen.area, pen.corner, pen.width, pen.colour, pen.pageWidth, pen.changed, front) {
     quick.stop()
-    val a = desk.area
-    if (!front || !desk.on || desk.erasing || desk.moving || a == null || a.isEmpty) return@LaunchedEffect
+    val a = pen.area
+    if (!front || !pen.on || pen.erasing || pen.moving || a == null || a.isEmpty) return@LaunchedEffect
     delay(DRAWN_MS)
-    quick.start(intArrayOf(a.left.toInt(), a.top.toInt(), a.right.toInt(), a.bottom.toInt()), (desk.width * desk.pageWidth / WHOLE).coerceAtLeast(1f), desk.colour)
+    quick.start(intArrayOf(a.left.toInt(), a.top.toInt(), a.right.toInt(), a.bottom.toInt()), (pen.width * pen.pageWidth / WHOLE).coerceAtLeast(1f), pen.colour)
   }
 }
 
@@ -341,13 +339,13 @@ private const val DRAWN_MS = 350L
 fun DeskBar(desk: Desk, page: Int, modifier: Modifier) = Column(modifier.background(colours.panel)) {
   Row(Modifier.fillMaxWidth().height(DESK_BAR - 1.dp).padding(horizontal = 4.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
     val small = Modifier.size(40.dp)
-    PicButton(Pic.CLOSE, "Stop writing", small) { desk.on = false }
-    for ((ink, says) in INKS) Dot(says, 18, Color(ink), !desk.erasing && desk.colour == ink) { desk.use(ink = ink) }
-    val at = WIDTHS.indexOf(desk.width).coerceAtLeast(0)
-    Dot("Width of the line", listOf(5, 9, 14)[at], colours.ink, false) { desk.use(wide = WIDTHS[(at + 1) % WIDTHS.size]) }
-    PicButton(Pic.ERASER, "Eraser", small, on = desk.erasing) { desk.erasing = !desk.erasing }
+    PicButton(Pic.CLOSE, "Stop writing", small) { desk.pen.on = false }
+    for ((ink, says) in INKS) Dot(says, 18, Color(ink), !desk.pen.erasing && desk.pen.colour == ink) { desk.pen.use(ink = ink) }
+    val at = WIDTHS.indexOf(desk.pen.width).coerceAtLeast(0)
+    Dot("Width of the line", listOf(5, 9, 14)[at], colours.ink, false) { desk.pen.use(wide = WIDTHS[(at + 1) % WIDTHS.size]) }
+    PicButton(Pic.ERASER, "Eraser", small, on = desk.pen.erasing) { desk.pen.erasing = !desk.pen.erasing }
     PicButton(Pic.UNDO, "Undo", small, colour = if (desk.undoes) null else colours.soft) { desk.undo() }
-    PicButton(Pic.HAND, if (desk.fingers) "A finger writes" else "A finger turns pages", small, on = desk.fingers) { desk.useFingers(!desk.fingers) }
+    PicButton(Pic.HAND, if (desk.pen.fingers) "A finger writes" else "A finger turns pages", small, on = desk.pen.fingers) { desk.pen.useFingers(!desk.pen.fingers) }
     PicButton(Pic.TRASH, "Clear this page", small, colour = if (page in desk.pages) null else colours.soft) { desk.clear(page) }
   }
   Rule()

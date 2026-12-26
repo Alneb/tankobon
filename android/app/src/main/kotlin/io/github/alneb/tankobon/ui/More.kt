@@ -86,7 +86,7 @@ fun MoreScreen(nav: Nav) {
       }
       Toggle("Incognito", app.prefs.incognito, "Your place is kept, History stays as it is") { app.prefs.incognito = it }
       Line("Downloads", listOfNotNull("${here.size} on this device", "${queue.size} on their way".takeIf { queue.isNotEmpty() }).joinToString(" · "), pic = Pic.DOWNLOAD, onClick = { nav.go(Spot.Chapters) })
-      Line("Notes", "What you wrote on pages", pic = Pic.PEN, onClick = { nav.go(Spot.Notes) })
+      if (app.hasPen || notes.values.any { it.pages.isNotEmpty() }) Line("Notes", "What you wrote on pages", pic = Pic.PEN, onClick = { nav.go(Spot.Notes) })
       if (!app.prefs.guest) {
         Line("Categories", pic = Pic.TAG, onClick = { nav.go(Spot.Categories) })
         Line("Extensions", "Where series come from", pic = Pic.BROWSE, onClick = { nav.go(Spot.Extensions) })
@@ -98,7 +98,7 @@ fun MoreScreen(nav: Nav) {
       Label("Server")
       val about = rememberAnswer("about") { app.net.get<About>("/api/about") }
       Line(app.prefs.server.orEmpty().substringAfter("://"), about.value?.let { "tankobon ${it.version} · ${it.library} series" } ?: about.error, pic = Pic.LIBRARY)
-      if (app.prefs.guest) Small("You read as a guest: what you read is remembered on this device only.", Modifier.padding(horizontal = 16.dp), lines = 3)
+      if (app.prefs.guest) Small("You read as a guest: what you read is remembered on this device only. Browsing sources and the history need an account with full access; when yours gets it, they show here by themselves.", Modifier.padding(horizontal = 16.dp), lines = 6)
       Line("Leave this server", "Chapters kept here go too", pic = Pic.CLOSE, bad = true, onClick = { leaving = true })
       Small("This app: ${BuildConfig.VERSION_NAME}", Modifier.padding(16.dp), colours.faint)
     }

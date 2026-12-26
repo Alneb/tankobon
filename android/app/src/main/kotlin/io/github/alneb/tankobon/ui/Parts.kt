@@ -100,18 +100,20 @@ val app @Composable get() = LocalContext.current.applicationContext as App
 fun String.encoded(): String = URLEncoder.encode(this, "UTF-8").replace("+", "%20")
 
 /** Does `what`, and says what went wrong, if anything. */
-fun CoroutineScope.attempt(app: App, what: suspend () -> Unit) = launch {
-  try {
-    what()
-  } catch (e: IOException) {
-    app.said.value = e.said()
-  } catch (e: Refused) {
-    app.said.value = e.said()
-  } catch (e: SignedOut) {
-    app.said.value = e.said()
-  } catch (e: IllegalArgumentException) {
-    app.said.value = e.said()
-  }
+fun CoroutineScope.attempt(app: App, what: suspend () -> Unit) = launch { troubleOf(what)?.let { app.said.value = it } }
+
+/** Does `what`; what went wrong, for the person, or `null`. */
+suspend fun troubleOf(what: suspend () -> Unit): String? = try {
+  what()
+  null
+} catch (e: IOException) {
+  e.said()
+} catch (e: Refused) {
+  e.said()
+} catch (e: SignedOut) {
+  e.said()
+} catch (e: IllegalArgumentException) {
+  e.said()
 }
 
 /** An answer of the server on a screen: the last one kept at once, then the new one. */

@@ -58,8 +58,9 @@ enum class Home(val says: String, val pic: Pic) {
 sealed interface Spot {
   @Serializable data class At(val home: Home) : Spot
   @Serializable data class Series(val id: Long) : Spot
-  /** `end`: from its last page, coming back from the next chapter. `page`: to look at that one. */
-  @Serializable data class Read(val series: Long, val chapter: Long, val end: Boolean = false, val page: Int? = null) : Spot
+  /** `end`: from its last page, coming back from the next chapter. `page`: to look at that one.
+   *  `opened`: which visit this is; the chapter changes as the person reads on. */
+  @Serializable data class Read(val series: Long, val chapter: Long, val end: Boolean = false, val page: Int? = null, val opened: Long = System.nanoTime()) : Spot
   @Serializable data class Source(val id: String, val name: String, val latest: Boolean = false) : Spot
   /** `move`: a series looked for elsewhere, to move it there. */
   @Serializable data class Search(val query: String = "", val move: Long? = null) : Spot
@@ -76,7 +77,10 @@ sealed interface Spot {
 /** The screens on top of each other, the last one shown. */
 class Nav(val stack: SnapshotStateList<Spot>) {
   fun go(to: Spot) {
-    if (stack.last() != to) stack += to
+    val last = stack.last()
+    // Tapped twice.
+    if (last == to || (last is Spot.Read && to is Spot.Read)) return
+    stack += to
   }
 
   fun back() {
@@ -86,6 +90,11 @@ class Nav(val stack: SnapshotStateList<Spot>) {
   fun home(to: Home) {
     stack.clear()
     stack += Spot.At(to)
+  }
+
+  /** The reader went on to another chapter by itself; not when the person has just left it. */
+  fun follow(to: Spot.Read) {
+    if ((stack.last() as? Spot.Read)?.opened == to.opened) swap(to)
   }
 
   /** In place of this one: the next chapter does not pile up on the last. */
@@ -145,10 +154,10 @@ private fun Inside(toUpdates: MutableStateFlow<Boolean>) {
   if (place !is Spot.Read) Arrived(place)
   // Each keeps how far it was scrolled, for as long as it is in the stack.
   val held = rememberSaveableStateHolder()
-  val key = "${nav.stack.lastIndex} $place"
+  val key = if (place is Spot.Read) "read ${place.opened}" else "${nav.stack.lastIndex} $place"
   val show: @Composable () -> Unit = { held.SaveableStateProvider(key) { Screen(nav, place) } }
   if (place !is Spot.At) return show()
-  val homes = Home.entries.filter { it != Home.BROWSE || !app.prefs.guest }
+  val homes = Home.entries.filter { !app.prefs.guest || (it != Home.BROWSE && it != Home.HISTORY) }
   BoxWithConstraints {
     if (maxWidth >= 600.dp) {
       Row {

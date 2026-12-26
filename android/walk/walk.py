@@ -163,17 +163,26 @@ step("write on a page")
 tap("Continue with")
 see("^Page ")
 tap_at(0.5, 0.5)
+see("Reader settings")
+if find("Write on the page"):
+    sys.exit("the pen shows on a device without one")
+tap_at(0.5, 0.5)
+w, h = map(int, re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1])
+# A pen touches the screen: from now on there is one.
+sh(f"input stylus tap {w // 2} {h // 2}")
 tap("Write on the page")
 see("Stop writing")
 time.sleep(1)
-w, h = map(int, re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1])
-# A finger writes while no pen was seen; then the pen, and a finger turns pages again.
+# A finger writes when it is told to; then the pen, and a finger turns pages again.
+tap("A finger turns pages")
+see("A finger writes")
 sh(f"input swipe {int(w * 0.25)} {int(h * 0.62)} {int(w * 0.75)} {int(h * 0.66)} 400")
 see("^Notes on page")
 tap("^Undo$")
 time.sleep(1)
 if find("^Notes on page"):
     sys.exit("undo left the line")
+tap("A finger writes")
 sh(f"input stylus swipe {int(w * 0.25)} {int(h * 0.62)} {int(w * 0.75)} {int(h * 0.66)} 400")
 see("^Notes on page")
 tap("^Red$")
@@ -206,6 +215,51 @@ else:
 back()
 back()
 
+step("from chapter to chapter")
+tap("^Library$") if find("^Library$") else back()
+tap("Paper Moon")
+
+
+def turn_until(what, name):
+    for _ in range(9):
+        if find(what):
+            return
+        tap_at(0.1, 0.5)
+    picture("FAILED")
+    sys.exit(f"{name}: {what!r} never came")
+
+
+def open_chapter(number):
+    for _ in range(4):
+        if find(f"^Chapter 00{number}$"):
+            break
+        sh("input swipe 500 1500 500 900 300")
+        time.sleep(0.8)
+    tap(f"^Chapter 00{number}$")
+    see("^\\d / ")
+
+
+# The last page of one is followed by the first of the next, and back.
+open_chapter(1)
+turn_until("^5 / 5$", "the last page")
+time.sleep(2)
+tap_at(0.1, 0.5)
+picture("next-chapter")
+see("^1 / 4$")
+see("^Page 1$")
+tap_at(0.9, 0.5)
+see("^5 / 5$")
+back()
+# Between two that do not follow each other the reader stops and says so.
+open_chapter(3)
+turn_until("missing between", "the gap")
+picture("gap")
+tap("^Read on$")
+see("^1 / 3$")
+back()
+see("Paper Moon")
+back()
+
 step("a strip")
 tap("^Library$") if find("^Library$") else back()
 tap("Tall Tower")
@@ -216,6 +270,14 @@ picture("strip")
 tap_at(0.5, 0.9)
 time.sleep(1)
 picture("strip-further")
+for _ in range(30):
+    if find("^\\d / 3$"):
+        break
+    sh(f"input swipe {w // 2} {int(h * 0.8)} {w // 2} {int(h * 0.3)} 250")
+    time.sleep(0.5)
+else:
+    sys.exit("the strip does not go on into the next chapter")
+picture("strip-next")
 back()
 
 step("keep a chapter, then read it with the server away")

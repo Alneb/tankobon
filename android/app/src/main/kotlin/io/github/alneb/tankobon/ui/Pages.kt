@@ -1,6 +1,13 @@
 package io.github.alneb.tankobon.ui
 
 import android.content.Context
+import androidx.compose.animation.core.AnimationState
+import androidx.compose.animation.core.AnimationVector2D
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.animateDecay
+import androidx.compose.animation.core.animateTo
+import androidx.compose.animation.core.exponentialDecay
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -11,9 +18,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.unit.Velocity
 import coil3.SingletonImageLoader
+import coil3.request.CachePolicy
 import coil3.request.ErrorResult
 import coil3.request.ImageRequest
+import coil3.request.ImageResult
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.size.Dimension
@@ -24,9 +34,9 @@ import coil3.toBitmap
 import io.github.alneb.tankobon.App
 import io.github.alneb.tankobon.Eink
 import io.github.alneb.tankobon.ReaderPrefs
-import io.github.alneb.tankobon.pageWidth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 sealed interface PageState {
@@ -50,13 +60,17 @@ class PageStore(
     private set
   var noted: (Int) -> Boolean = { false }
 
+  /** Whether one is on its way. */
+  val busy get() = pages.values.any { it is PageState.Coming }
   private val coming = HashMap<Int, Job>()
   private val loader = SingletonImageLoader.get(context)
 
-  private fun request(chapter: Long, n: Int): ImageRequest {
-    val file = app.offline.page(chapter, n)
-    val data = file ?: app.net.url("/api/chapters/$chapter/pages/$n?w=${pageWidth(width)}${if (crop && !whole && !noted(n)) "&crop=1" else ""}")
-    val b = ImageRequest.Builder(context).data(data)
+  private fun url(n: Int) = app.ahead.url(chapter, n, width, crop && !whole && !noted(n))
+
+  private fun data(n: Int): Any = app.offline.page(chapter, n) ?: url(n)
+
+  private fun request(n: Int): ImageRequest {
+    val b = ImageRequest.Builder(context).data(data(n))
       // A strip's page can be taller than the graphics chip takes in one piece.
       .allowHardware(!strip)
     // On e-ink a page scaled once, to the panel's own pixels, is sharper than one scaled again as it is drawn.
@@ -68,7 +82,7 @@ class PageStore(
     if (n !in 0 until count || n in pages) return
     pages[n] = PageState.Coming
     coming[n] = scope.launch {
-      pages[n] = when (val r = loader.execute(request(chapter, n))) {
+      pages[n] = when (val r = twice { loader.execute(request(n)) }) {
         is SuccessResult -> {
           val image = r.image.toBitmap().asImageBitmap()
           shapes[n] = image.width.toFloat() / image.height
@@ -78,6 +92,35 @@ class PageStore(
       }
     }
   }
+
+  /** A source or a tunnel that fails once often does not twice. */
+  private suspend fun twice(ask: suspend () -> ImageResult): ImageResult {
+    val first = ask()
+    if (first is SuccessResult) return first
+    delay(1_200)
+    return ask()
+  }
+
+  /** Onto the disk, for when the person gets there. */
+  suspend fun fetch(n: Int) {
+    if (pages[n] == null && app.offline.page(chapter, n) == null) app.ahead.page(url(n))
+  }
+
+  /** A small one, to look for a page. */
+  fun small(n: Int): ImageRequest = ImageRequest.Builder(context).data(data(n)).size(SizeOf(360, Dimension.Undefined)).build()
+
+  /** Pages with all their detail, for as long as they are looked at closely. */
+  val sharp = mutableStateMapOf<Int, ImageBitmap>()
+
+  suspend fun sharpen(n: Int) {
+    val now = (pages[n] as? PageState.Ready)?.image ?: return
+    if (n in sharp) return
+    val ask = ImageRequest.Builder(context).data(data(n)).memoryCachePolicy(CachePolicy.DISABLED).size(SizeOf(MOST, Dimension.Undefined)).build()
+    val image = (loader.execute(ask) as? SuccessResult)?.image?.toBitmap()?.asImageBitmap() ?: return
+    if (image.width > now.width * 1.1f) sharp[n] = image
+  }
+
+  fun dull(some: List<Int>) = some.forEach { sharp.remove(it) }
 
   fun showWhole(yes: Boolean) {
     if (whole == yes) return
@@ -92,20 +135,15 @@ class PageStore(
     want(n)
   }
 
-  /** The person is at page `n`: this one first, then the way they read, and the one before. */
-  fun near(n: Int) {
-    for (p in listOf(n) + (n + 1..n + AHEAD) + (n - 1)) want(p)
-    pages.keys.filter { it < n - BEHIND || it > n + AHEAD + 3 }.forEach { if (pages[it] !is PageState.Coming) pages.remove(it) }
-  }
-
-  /** The first page of the next chapter, into the cache. */
-  fun peek(next: Long) {
-    loader.enqueue(request(next, 0))
+  /** Lets go of all but these. */
+  fun keep(some: Set<Int>) {
+    pages.keys.filter { it !in some && pages[it] !is PageState.Coming }.forEach(pages::remove)
+    sharp.keys.filter { it !in some }.forEach(sharp::remove)
   }
 
   private companion object {
-    const val AHEAD = 5
-    const val BEHIND = 3
+    /** Wider than any screen; a page this wide is some 60 MB. */
+    const val MOST = 3200
   }
 }
 
@@ -166,7 +204,23 @@ class Zoom {
     y = (dy - (dy - y) * k).coerceIn(-maxY, maxY)
   }
 
-  fun toggle(at: Offset) = if (zoomed) pinch(1 / scale, at) else pinch(2.2f, at)
+  /** What moves it by itself. */
+  var going: Job? = null
+
+  /** Larger where it was tapped, or as it was. */
+  suspend fun toggle(at: Offset) {
+    val to = if (zoomed) 1f else 2.2f
+    AnimationState(scale).animateTo(to, tween(220)) { pinch(value / scale, at) }
+  }
+
+  /** The page goes on for a while when the finger leaves it. */
+  suspend fun glide(way: Velocity) {
+    var last = Offset.Zero
+    AnimationState(Offset.VectorConverter, Offset.Zero, Offset(way.x, way.y).let { AnimationVector2D(it.x, it.y) }).animateDecay(exponentialDecay(1.4f)) {
+      pan(value.x - last.x, value.y - last.y)
+      last = value
+    }
+  }
 
   /** Most of a screen further down (or up) a page taller than the screen; false at its end. */
   fun step(way: Int): Boolean {

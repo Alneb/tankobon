@@ -37,6 +37,8 @@ data class ReaderPrefs(
   /** Percent: a colour e-ink screen is pale, a grey one flat. */
   val contrast: Int = 100,
   val colour: Int = 100,
+  /** A page of its own between two chapters. */
+  val stop: Boolean = false,
   val penColour: Int? = null,
   /** In ten-thousandths of a page's width. */
   val penWidth: Int = 40,
@@ -96,6 +98,7 @@ class Prefs(context: Context) {
   private val aheadText = Text("ahead")
   private val coversText = Text("covers")
   private val noticeFlag = Flag("notices", true)
+  private val penFlag = Flag("pen", false)
 
   init {
     Eink.choice = eink
@@ -131,6 +134,9 @@ class Prefs(context: Context) {
     get() = coversText.value?.toIntOrNull() ?: 1
     set(v) = coversText.set(v.toString())
   var notices get() = noticeFlag.value; set(v) = noticeFlag.set(v)
+
+  /** A pen has touched or hovered over the screen once. */
+  var penSeen get() = penFlag.value; set(v) = penFlag.set(v)
 
   var reader: ReaderPrefs
     get() = parse(readerText.value) ?: ReaderPrefs()
