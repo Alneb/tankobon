@@ -7,6 +7,7 @@ import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -40,6 +41,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
+import io.github.alneb.authelia.Authelia
+import io.github.alneb.authelia.AutheliaTrouble
 import io.github.alneb.tankobon.App
 import io.github.alneb.tankobon.Me
 import io.github.alneb.tankobon.serverAt
@@ -68,7 +71,7 @@ fun SignIn() {
   var page by rememberSaveable { mutableStateOf<String?>(null) }
 
   page?.let { server ->
-    SignInPage(server, { page = null }) { app.enter(server, null, it) }
+    Gate(server, { page = null }) { app.enter(server, null, it) }
     return
   }
 
@@ -116,6 +119,40 @@ fun SignIn() {
   }
 }
 
+/** What stands in front of the server: the app's own screen where it speaks Authelia's language, else its web page. */
+@Composable
+private fun Gate(server: String, close: () -> Unit, enter: (Me) -> Unit) {
+  val app = app
+  var found by remember { mutableStateOf<Authelia?>(null) }
+  var web by rememberSaveable { mutableStateOf<Boolean?>(null) }
+  LaunchedEffect(server) {
+    if (web == true) return@LaunchedEffect
+    found = try {
+      Authelia.inFrontOf("$server/api/me")
+    } catch (_: AutheliaTrouble) {
+      null
+    }
+    web = found == null
+  }
+  val authelia = found
+  Box(Modifier.fillMaxSize().background(colours.panel)) {
+    when {
+      web == true -> SignInPage(server, close, enter)
+      authelia != null -> AutheliaLogin(authelia, close, { web = true }) {
+        try {
+          app.net.probe(server, null)?.let(enter) != null
+        } catch (_: IOException) {
+          false
+        }
+      }
+      else -> {
+        BackCloses(true, close)
+        Waiting()
+      }
+    }
+  }
+}
+
 /** The sign-in page in front of the server, as a browser shows it, until the server itself answers behind it. */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -131,7 +168,14 @@ private fun SignInPage(server: String, close: () -> Unit, enter: (Me) -> Unit) {
       // The page itself says so.
     }
   }
+  // One left from another way in would stand beside the new one.
+  var clean by remember { mutableStateOf(false) }
+  LaunchedEffect(Unit) {
+    forgetCookies()
+    clean = true
+  }
   BackCloses(true, close)
+  if (!clean) return
   Column(Modifier.fillMaxSize().background(colours.panel).imePadding()) {
     Bar("Sign in", close, server.substringAfter("://"))
     AndroidView(
@@ -165,7 +209,7 @@ fun SignInAgain() {
   val server = app.prefs.server ?: return
   if (open) {
     androidx.compose.ui.window.Dialog({ open = false }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-      SignInPage(server, { open = false }) {
+      Gate(server, { open = false }) {
         open = false
         app.enter(server, null, it)
       }

@@ -110,7 +110,7 @@ fun SeriesScreen(nav: Nav, id: Long) {
       Bar("${picked.size} picked", { picked = emptyList() }) {
         PicButton(Pic.CHECK, "Mark read") { val p = picked; does { mark(p, true) } }
         PicButton(Pic.DOWNLOAD, "Keep on this device") { does { app.offline.want(page, some) } }
-        PicButton(Pic.MORE, "More") { sheet = "picked" }
+        PicButton(Pic.MORE, "Menu") { sheet = "picked" }
       }
       if (sheet == "picked") {
         Sheet({ sheet = null }) {
@@ -142,7 +142,7 @@ fun SeriesScreen(nav: Nav, id: Long) {
           val view = ChapterView.of(page.series.chapterView)
           PicButton(Pic.DOWNLOAD, "Keep chapters on this device") { sheet = "keep" }
           PicButton(Pic.FILTER, "Show and sort", on = view.filtering) { sheet = "view" }
-          PicButton(Pic.MORE, "More") { sheet = "more" }
+          PicButton(Pic.MORE, "Menu") { sheet = "more" }
         }
       }
     }

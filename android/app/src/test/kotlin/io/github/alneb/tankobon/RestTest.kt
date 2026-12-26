@@ -7,6 +7,7 @@ import io.github.alneb.tankobon.ui.Spot
 import io.github.alneb.tankobon.ui.Zoom
 import io.github.alneb.tankobon.ui.modeOf
 import io.github.alneb.tankobon.ui.pageColours
+import io.github.alneb.tankobon.ui.sharedDomain
 import io.github.alneb.tankobon.ui.toRead
 import kotlinx.serialization.json.JsonArray
 import org.junit.Assert.assertEquals
@@ -61,6 +62,13 @@ class RestTest {
     assertEquals("https://example.org/manga", serverAt("example.org/manga/?x=1#y"))
     assertNull(serverAt("not an address"))
     assertNull(serverAt(""))
+  }
+
+  @Test fun `a login's cookie is for the domain both share`() {
+    assertEquals("example.org", sharedDomain("auth.example.org", "manga.Example.org"))
+    assertEquals("home.example.org", sharedDomain("home.example.org", "manga.home.example.org"))
+    assertNull(sharedDomain("example.org", "example.net"))
+    assertNull(sharedDomain("a.org", "b.org"))
   }
 
   @Test fun `releases and their checksums are found`() {

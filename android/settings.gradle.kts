@@ -17,4 +17,4 @@ dependencyResolutionManagement {
   }
 }
 rootProject.name = "tankobon-android"
-include(":app")
+include(":app", ":authelia")

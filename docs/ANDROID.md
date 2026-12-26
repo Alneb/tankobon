@@ -7,8 +7,14 @@ server's own API (`API.md`). One APK serves every screen. It is published with e
 ## Signing in
 
 The app asks for the server's address. When the server answers, that is all. When a sign-in proxy answers in its place
-(`AUTH.md`), the app opens the proxy's own page in a browser view inside the app, passkeys included, and shares that
-page's cookies from then on. Where the proxy gives out tokens for apps, a token can be pasted instead; it is sent as the
+(`AUTH.md`), there are two ways:
+
+- Authelia, or a proxy that answers the same calls: the app has its own screen (`android/authelia`): name and password,
+  then a security key or a one-time code. A YubiKey, over NFC or USB, needs Android 14 and an app that offers it to
+  others, such as [Authnkey](https://github.com/mimi89999/Authnkey).
+- Any other: the proxy's own page in a browser view inside the app.
+
+Either way the app keeps the proxy's cookie, as a browser does. Where the proxy gives out tokens for apps, a token can be pasted instead; it is sent as the
 password of Basic authentication, with the user `token`.
 
 An account that may only read keeps what it reads on the device, as in the web UI.

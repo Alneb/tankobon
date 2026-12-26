@@ -95,7 +95,7 @@ fun LibraryScreen(nav: Nav) {
       Bar("Library", under = if (offline) "Offline: as last seen" else null) {
         if (query == null) PicButton(Pic.SEARCH, "Search") { query = "" }
         PicButton(Pic.FILTER, "Show and sort", on = view.unread != 0 || view.downloaded != 0 || view.started != 0 || view.completed != 0) { options = true }
-        PicButton(Pic.MORE, "More") { more = true }
+        PicButton(Pic.MORE, "Menu") { more = true }
       }
     }
     query?.let { q ->
@@ -249,7 +249,7 @@ private fun PickedBar(picked: List<Long>, all: List<LibrarySeries>, categories: 
   Bar("${picked.size} picked", done) {
     PicButton(Pic.TAG, "Categories") { sorting = true }
     PicButton(Pic.CHECK, "Mark read") { does { mark(true) } }
-    PicButton(Pic.MORE, "More") { more = true }
+    PicButton(Pic.MORE, "Menu") { more = true }
   }
   if (more) {
     Sheet({ more = false }) {

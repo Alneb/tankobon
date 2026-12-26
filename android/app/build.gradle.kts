@@ -87,6 +87,8 @@ kotlin {
 }
 
 dependencies {
+  // The sign-in in front of the server, security keys included, without its web page.
+  implementation(project(":authelia"))
   implementation(platform("androidx.compose:compose-bom:2026.01.01"))
   implementation("androidx.compose.ui:ui")
   implementation("androidx.compose.foundation:foundation")

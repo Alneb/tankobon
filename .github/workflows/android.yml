@@ -26,8 +26,8 @@ jobs:
       matrix:
         include:
           - { name: build, tasks: ":app:assembleDebug" }
-          - { name: test, tasks: ":app:testDebugUnitTest" }
-          - { name: lint, tasks: ":app:lintDebug" }
+          - { name: test, tasks: ":app:testDebugUnitTest :authelia:testDebugUnitTest" }
+          - { name: lint, tasks: ":app:lintDebug :authelia:lintDebug" }
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:

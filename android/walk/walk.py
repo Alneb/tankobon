@@ -81,6 +81,8 @@ def step(name):
 SHOTS.mkdir(parents=True, exist_ok=True)
 sh(f"pm grant {APP} android.permission.POST_NOTIFICATIONS")
 sh("settings put system accelerometer_rotation 0")
+# Android's own words over the first full screen.
+sh("settings put secure immersive_mode_confirmations confirmed")
 
 step("connect")
 sh(f"am start -W -n {APP}/io.github.alneb.tankobon.MainActivity")
