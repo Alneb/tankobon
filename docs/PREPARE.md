@@ -30,14 +30,38 @@ The first of these that fits (`tankobon-prepare/src/detect.rs`):
 
 Pages before the first mark (cover, contents) become a chapter just below it, such as 0.5, "Extras".
 
-**Marks** are set on the pages themselves. Suggestions come from blank pages, title pages, and a contents page read with
-tesseract. A contents page gives printed page numbers; one offset turns them into files. It is the offset that puts most
-chapters exactly on a page that looks like a start; a page early counts half. The offset can be changed by hand. Nothing is
-applied unasked.
+**Marks** are set on the pages themselves (*Mark chapters*): one large page at a time, or all of them small.
 
-**Titles** come from a pasted list or page, or from Wikipedia, MangaDex and Fandom, in that order: "List of X chapters" exists only
-under the exact name, while a search on MangaDex also finds namesakes. Only the series' name is sent. The titles a job
-is queued with are remembered for that series.
+| Key | |
+|---|---|
+| ← → | the page before, the next |
+| space or Enter | a chapter starts here, or no longer |
+| n | the next suggestion |
+| c | read this page as the contents page |
+| g, r | all pages, one page |
+
+- Suggestions come from blank pages, title pages, and a contents page read with tesseract. A volume of more than 60 pages that
+  says nothing about its chapters is looked at as soon as the folder is opened. Nothing is applied unasked.
+- A title page with only a few words on it is a start, not a blank page (`classify`): it fills some rows, a page number does not.
+- In a volume without clues nothing is marked at first, so the first mark is the first chapter and the pages before it are extras.
+- The contents page's numbers, titles and pages can be corrected, and lines that were not understood added. One offset turns printed
+  pages into files. At first it is the one that puts most chapters exactly on a page that looks like a start (a page early counts half);
+  once two marks agree on another, it follows the marks; typed by hand, it stays. Using the list keeps the marks it does not name.
+- A start can be moved by its page number, made an extra (12.5), or added after another. Numbers can go on from the volume before. All
+  marks can be replaced by a fixed rhythm, by equal parts, or by another volume's.
+- A number that was only counted follows the one before it; one that was found or typed stays. Titles, and chapters left out, go with
+  their pages when numbers change.
+
+**Titles** are looked up as the folder is opened (this can be turned off) on Wikipedia, MangaDex and Fandom, in that order: "List of X
+chapters" exists only under the exact name, while a search on MangaDex also finds namesakes. They are offered, not filled in: one
+button fills the empty ones, and *Chapter titles* shows each source's title for every chapter, to choose from or to write by hand. A
+list or a web page can be pasted, another name looked up, and text replaced in all titles. Only the series' name is sent. The titles
+a job is queued with are remembered for that series.
+
+Shift-click a chapter's box to leave out, or take back, every chapter since the last one clicked.
+
+Reading contents pages: grey, twice the size, more contrast. Sharpening, which coldstore also does, was measured on 16 drawn faint pages
+(192 lines): 168 lines read without it, 115 with it, so it was left out.
 
 ## Conversion
 
@@ -55,7 +79,7 @@ An exact method wins unless a lossy one is more than 5 % smaller. **A page never
 original is kept, as it is when `cjxl` fails on it (counted in the job's result). Effort matters for lossless pages: low effort
 can come out larger than the PNG, and then the PNG is kept.
 
-One method for every page can be chosen instead.
+One method for every page can be chosen instead. Pages can also be made faster to open, or to show while they load; both cost some size.
 
 ## The job
 
@@ -71,6 +95,7 @@ One method for every page can be chosen instead.
 ## Not done
 
 - Contents pages are read in English only; other languages often still work, since numbers matter most.
+- Tested with drawn volumes only so far, and with no RAR.
 - What kind a page in a RAR is, is known only once it is unpacked, so the preview cannot say.
 
 This is the Manga tab of coldstore, by the same author, moved here. Differences: no Python, `djxl` or `dwebp`; chapters are

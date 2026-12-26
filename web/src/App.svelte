@@ -213,6 +213,8 @@
       z-index: 10;
       background: var(--nav);
       border-top: 1px solid var(--rule);
+      box-sizing: border-box;
+      height: calc(64px + env(safe-area-inset-bottom)); /* what main and the sticky bars leave free */
       padding-bottom: env(safe-area-inset-bottom);
     }
     .bottom a {
@@ -220,8 +222,8 @@
       display: flex;
       flex-direction: column;
       align-items: center;
+      justify-content: center;
       gap: 3px;
-      padding: 9px 0 10px;
       font-size: 11px;
       color: var(--faint);
       text-decoration: none;

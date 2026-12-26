@@ -41,9 +41,18 @@
           <option value={false}>Lossless</option>
           <option value={true}>With loss</option>
         </select></label>
-      {#if value.png_distance !== null}<label>Their loss<input class="input" type="number" min="0" max="15" step="0.1" bind:value={value.png_distance} /></label>{/if}
+      {#if value.png_distance !== null}<label>Their loss<input class="input" type="number" min="0" max="15" step="0.1" bind:value={value.png_distance} /></label>
+        <label>Method for them<select class="input" bind:value={value.png_modular}>
+            <option value={false}>For photographs</option>
+            <option value={true}>For line art</option>
+          </select></label>{/if}
     {/if}
+    <label>Faster to open<select class="input" bind:value={value.faster_decoding}>
+        <option value={0}>No, smallest files</option>
+        {#each [1, 2, 3, 4] as n (n)}<option value={n}>{n}{n === 4 ? ", fastest" : ""}</option>{/each}
+      </select><small>For slow readers</small></label>
   </div>
+  <label class="check"><input type="checkbox" bind:checked={value.progressive} /> Show pages while they load, for a slightly larger file</label>
   {#if value.auto}
     <details ontoggle={show}>
       <summary>What each page gets</summary>

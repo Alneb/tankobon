@@ -6,7 +6,7 @@
   import Conversion from "../prepare/Conversion.svelte";
   import Marker from "../prepare/Marker.svelte";
   import Titles from "../prepare/Titles.svelte";
-  import { fileName, join, key, loadConversion, loadWork, renumber, rows, saveConversion, saveWork, toBreaks, twice } from "../prepare/model.js";
+  import { fileName, firstOf, join, leftOut, loadConversion, loadWork, lookingUp, range, renumber, retitled, rows, saveConversion, saveWork, setLookingUp, titledBy, toBreaks, twice } from "../prepare/model.js";
 
   /** @type {{ path: string }} */
   let { path } = $props();
@@ -17,6 +17,7 @@
   let conversion = $state(loadConversion());
   /** @type {{ series: string, volumes: import("../prepare/model.js").Volume[], formats: Record<string, number> }|null} */
   let scan = $state(null);
+  const silent = (/** @type {import("../prepare/model.js").Volume} */ v) => v.method === "whole" && v.pages.length > 60 && !work.breaks[v.name];
   /** @type {{ key: string, volume: number|null }[]} */
   let there = $state([]);
   let error = $state("");
@@ -25,6 +26,17 @@
   let marking = $state(null);
   let titling = $state(false);
   let asked = 0;
+  let gone = false;
+  /** What each title source found. @type {{ source: string, titles: Record<string, string> }[]} */
+  let found = $state([]);
+  let looking = $state(false);
+  let looked = $state("");
+  let auto = $state(lookingUp());
+  let searched = "";
+  /** What the pages of each volume say. @type {Record<string, import("../prepare/model.js").Analysis>} */
+  let analyses = $state.raw({});
+  /** The volume being looked at. */
+  let analysing = $state("");
 
   $effect(() => saveWork(path, $state.snapshot(work)));
   $effect(() => saveConversion($state.snapshot(conversion)));
@@ -40,11 +52,47 @@
       // What is known from before fills what was not written here.
       for (const [k, t] of Object.entries(r.titles)) work.titles[k] ??= t;
       error = "";
+      if (auto && searched !== scan?.series && keys.some((k) => !work.titles[k]?.trim())) search(scan?.series ?? "");
+      analyseAll();
     } catch (e) {
       if (turn === asked) error = /** @type {Error} */ (e).message;
     }
   }
   load();
+  $effect(() => () => (gone = true));
+
+  /** @param {string} name */
+  async function search(name) {
+    searched = scan?.series ?? name;
+    looking = true;
+    looked = "";
+    try {
+      const r = await api.prepareAsk("titles", { series: name, keys: [...new Set(volumes.flatMap((v) => v.chapters.map((c) => c.key)))], every: true });
+      found = [...found.filter((f) => f.source === "Your list"), ...r.found];
+      if (!r.found.length) looked = `No titles found online for “${name}”.`;
+    } catch (e) {
+      looked = `The titles could not be looked up: ${/** @type {Error} */ (e).message}`;
+    } finally {
+      looking = false;
+    }
+  }
+  /** Volumes that say nothing about their chapters are looked at without being asked, one after another. */
+  async function analyseAll() {
+    if (analysing) return;
+    for (;;) {
+      const v = volumes.find((x) => silent(x) && !analyses[x.name] && !failed.has(x.name));
+      if (!v || gone) break;
+      analysing = v.name;
+      try {
+        const a = await api.analyse(join(path, v.path), false, () => gone);
+        if (a) analyses = { ...analyses, [v.name]: a };
+      } catch {
+        failed.add(v.name); // the marker says why when asked there
+      }
+    }
+    analysing = "";
+  }
+  const failed = new Set();
 
   const HOW = /** @type {Record<string, string>} */ ({
     marked: "marked by hand",
@@ -61,14 +109,24 @@
   const chosen = $derived(volumes.flatMap((v) => v.chapters.filter((c) => !out(v.name, c.key)).map((c) => ({ v, c }))));
   const made = $derived(chosen.filter(({ v, c }) => !has(v.number, c.key)).length);
   const keys = $derived([...new Set(chosen.map(({ c }) => c.key))]);
-  const untitled = $derived(keys.filter((k) => !work.titles[k]?.trim()).length);
+  const untitled = $derived(keys.filter((k) => divided.has(k) && !work.titles[k]?.trim()).length);
+  const online = $derived(firstOf(found));
+  /** A volume not yet divided is no chapter 1: a title for it would be wrong. */
+  const divided = $derived(new Set(volumes.filter((v) => !silent(v)).flatMap((v) => v.chapters.map((c) => c.key))));
+  const undivided = $derived(volumes.filter(silent).length);
+  const missing = $derived(keys.filter((k) => divided.has(k)).filter((k) => !work.titles[k]?.trim() && online[k]));
   const open = $derived(volumes.find((v) => v.name === marking));
 
-  /** @param {string} volume @param {string} k @param {boolean} take */
-  function choose(volume, k, take) {
-    const l = (work.exclude[volume] ?? []).filter((x) => x !== k);
-    if (!take) l.push(k);
-    if (l.length) work.exclude[volume] = l;
+  /** The row last ticked in each volume: a shift-click takes every row from there. @type {Map<string, number>} */
+  const last = new Map();
+  /** @param {import("../prepare/model.js").Volume} v @param {number} i @param {boolean} take @param {boolean} shift */
+  function choose(v, i, take, shift) {
+    keepOut(v.name, range(work.exclude[v.name] ?? [], v.chapters.map((c) => c.key), shift ? (last.get(v.name) ?? i) : i, i, take));
+    last.set(v.name, i);
+  }
+  /** @param {string} volume @param {string[]} left */
+  function keepOut(volume, left) {
+    if (left.length) work.exclude[volume] = left;
     else delete work.exclude[volume];
   }
   /** @param {import("../prepare/model.js").Volume} v @param {boolean} take */
@@ -76,29 +134,29 @@
     if (take) delete work.exclude[v.name];
     else work.exclude[v.name] = v.chapters.map((c) => c.key);
   }
+  const elsewhere = (/** @type {string} */ name) => new Set(volumes.filter((v) => v.name !== name).flatMap((v) => v.chapters.map((c) => c.key)));
+  const pagesOf = (/** @type {import("../prepare/model.js").Volume} */ v) => v.chapters.map((c) => ({ page: c.start, key: c.key }));
   /** @param {import("../prepare/model.js").Volume} v @param {number} i @param {HTMLInputElement} input */
   function number(v, i, input) {
-    const old = v.chapters[i].key;
-    const b = renumber(v, i, input.value);
-    if (!b) {
-      input.value = old;
+    const marks = renumber(v, work.breaks[v.name], i, input.value);
+    if (!marks) {
+      input.value = v.chapters[i].key;
       return;
     }
-    const now = /** @type {string} */ (key(input.value));
-    // The title goes with the chapter, unless that number has one.
-    if (work.titles[old] && !work.titles[now]) {
-      work.titles[now] = work.titles[old];
-      delete work.titles[old];
-    }
-    if (out(v.name, old)) choose(v.name, old, true);
-    work.breaks[v.name] = b;
+    const before = pagesOf(v).map((r) => ({ ...r, title: "", front: false, counted: false }));
+    work.titles = retitled(work.titles, before, rows(marks), elsewhere(v.name));
+    marked(v, marks);
+  }
+  /** @param {import("../prepare/model.js").Volume} v @param {import("../prepare/model.js").Mark[]} marks */
+  function marked(v, marks) {
+    keepOut(v.name, leftOut(work.exclude[v.name] ?? [], pagesOf(v), rows(marks)));
+    work.breaks[v.name] = toBreaks(marks);
     load();
   }
-  /** @param {string} volume @param {import("../prepare/model.js").Mark[]} marks */
-  function marked(volume, marks) {
-    work.breaks[volume] = toBreaks(marks);
-    delete work.exclude[volume];
-    load();
+  /** The last chapter of the volume before, once that one is divided. @param {import("../prepare/model.js").Volume} v */
+  function lastBefore(v) {
+    const before = volumes[volumes.indexOf(v) - 1];
+    return before && !silent(before) && before.chapters.length ? Math.max(...before.chapters.map((c) => Math.floor(Number(c.key)))) : null;
   }
   /** @param {string} volume */
   function unmark(volume) {
@@ -130,8 +188,9 @@
   <a class="btn icon" href="/more/prepare{up ? `?path=${encodeURIComponent(up)}` : ''}" aria-label="Back"><Icon name="back" /></a>
   <div class="head">
     <h1>{scan?.series || path.split("/").at(-1)}</h1>
-    <span class="path mono">{path}</span>
+    {#if path !== (scan?.series || path.split("/").at(-1))}<span class="path mono">{path}</span>{/if}
   </div>
+  {#if scan}<span class="spacer"></span><button class="btn" onclick={startOver}>Start over</button>{/if}
 </header>
 {#if error}<p class="note" role="alert">{error}</p>{/if}
 
@@ -153,9 +212,8 @@
     </details>
     <div class="tools">
       <button class="btn" onclick={() => (titling = true)}>Chapter titles</button>
-      <span class="hint">{untitled ? `${untitled} of ${keys.length} chapters have no title` : "Every chapter has a title"}</span>
-      <span class="spacer"></span>
-      <button class="btn" onclick={startOver}>Start over</button>
+      {#if missing.length}<button class="btn" onclick={() => { for (const k of missing) work.titles[k] = online[k]; }}>Fill {missing.length === 1 ? "the title" : `${missing.length} titles`} found online</button>{/if}
+      <span class="hint" role="status">{looking ? "Looking titles up…" : untitled ? `${untitled} of ${divided.size} without a title.` : divided.size ? "Every chapter has a title." : "Mark the chapters first."} {looked}</span>
     </div>
   </section>
 
@@ -166,8 +224,10 @@
           <h2>{v.name}</h2>
           <span class={["hint", { warn: v.method === "whole" && v.pages.length > 80 }]}>{v.pages.length} pages · {HOW[v.method] ?? v.method}</span>
         </div>
-        {#if work.breaks[v.name]}<button class="btn" onclick={() => unmark(v.name)}>Undo marks</button>{/if}
-        <button class="btn" onclick={() => (marking = v.name)} disabled={!v.pages.length}>Mark chapters</button>
+        {#if analysing === v.name}<span class="hint" role="status">Looking for chapters…</span>
+        {:else if silent(v) && analyses[v.name]}{const a = $derived(analyses[v.name])}<span class="hint">{a.contents ? "Contents page found" : a.suggestions.length ? `${a.suggestions.length} possible starts` : "No starts found"}</span>{/if}
+        {#if work.breaks[v.name]}<button class="btn" onclick={() => unmark(v.name)}>Forget marks</button>{/if}
+        <button class={["btn", { primary: silent(v) }]} onclick={() => (marking = v.name)} disabled={!v.pages.length}>Mark chapters</button>
       </header>
       <table>
         <thead>
@@ -183,13 +243,14 @@
             {const off = $derived(out(v.name, c.key))}
             {const double = $derived(!off && doubles.has(`${v.number}|${c.key}`))}
             <tr class={{ off }}>
-              <td><input type="checkbox" checked={!off} onchange={(e) => choose(v.name, c.key, e.currentTarget.checked)} aria-label="Chapter {c.key}" /></td>
+              <td><input type="checkbox" checked={!off} onclick={(e) => choose(v, i, e.currentTarget.checked, e.shiftKey)} aria-label="Chapter {c.key}" title="Shift-click for every chapter since the last one" /></td>
               <td><input class={["input", "short", "mono", { guess: !c.known, double }]} value={c.key} onchange={(e) => number(v, i, e.currentTarget)} inputmode="decimal" aria-label="Number of chapter {c.key}" /></td>
               <td class="wide">
-                <input class="input" value={work.titles[c.key] ?? ""} oninput={(e) => (work.titles[c.key] = e.currentTarget.value)} placeholder="No title" aria-label="Title of chapter {c.key}" />
+                <input class="input" value={work.titles[c.key] ?? ""} oninput={(e) => (work.titles[c.key] = e.currentTarget.value)} placeholder={(!silent(v) && online[c.key]) || "No title"} aria-label="Title of chapter {c.key}" />
                 <span class="file mono">
                   {fileName(c.key, v.number, work.titles[c.key] ?? "")}
                   {#if double}<b class="bad">twice: renumber one, or leave it out</b>{:else if !off && has(v.number, c.key)}<b>in the library already: kept</b>{:else if !c.known}<b class="warn">number counted, not found</b>{/if}
+                  {#if !silent(v) && online[c.key] && !work.titles[c.key]?.trim()}<button class="link" onclick={() => (work.titles[c.key] = online[c.key])}>Use “{online[c.key]}”</button>{/if}
                 </span>
               </td>
               <td class="num mono">{c.pages}</td>
@@ -203,20 +264,22 @@
   <Conversion bind:value={conversion} {path} options={look} formats={scan.formats} />
 
   <footer>
-    <span>{chosen.length} chapters{chosen.length - made ? `, ${chosen.length - made} already in the library` : ""}{doubles.size ? ` · ${doubles.size} numbers used twice` : ""}</span>
+    <span>{chosen.length} {chosen.length === 1 ? "chapter" : "chapters"}{chosen.length - made ? `, ${chosen.length - made} already in the library` : ""}{doubles.size ? ` · ${doubles.size} numbers used twice` : ""}{#if undivided}{" · "}<span class="warn">{undivided === 1 ? "1 volume is" : `${undivided} volumes are`} still one long chapter</span>{/if}</span>
     <span class="spacer"></span>
     <button class="btn primary" onclick={queue} disabled={busy || !made || doubles.size > 0}>{busy ? "Adding…" : "Add to the queue"}</button>
   </footer>
 
-  <Titles bind:open={titling} series={scan.series} {keys} bind:titles={work.titles} />
+  <Titles bind:open={titling} series={scan.series} {keys} titles={work.titles} bind:found {auto} onauto={(on) => { auto = on; setLookingUp(on); }} busy={looking} said={looked} {search} onuse={(n) => Object.assign(work.titles, n)} />
   {#if open}
-    <Marker volume={open} path={join(path, open.path)} titles={work.titles} onclose={() => (marking = null)} onsave={(marks) => {
-      for (const m of marks) if (m.title.trim()) work.titles[m.num] = m.title.trim();
-      const front = rows(marks).find((r) => r.front);
-      if (front && !work.titles[front.key]) work.titles[front.key] = front.title;
-      marked(open.name, marks);
-      marking = null;
-    }} />
+    <Marker volume={open} path={join(path, open.path)} breaks={work.breaks[open.name]} titles={work.titles} {online}
+      others={volumes.filter((v) => v.name !== open.name && (work.breaks[v.name]?.starts.length ?? 0) > 1).map((v) => ({ name: v.name, breaks: work.breaks[v.name] }))}
+      after={lastBefore(open)}
+      analysis={analyses[open.name]} onanalysis={(a) => (analyses = { ...analyses, [open.name]: a })}
+      onclose={() => (marking = null)} onsave={(marks) => {
+        work.titles = titledBy(work.titles, open.chapters.map((c) => c.key), marks, elsewhere(open.name));
+        marked(open, marks);
+        marking = null;
+      }} />
   {/if}
 {/if}
 
@@ -287,6 +350,15 @@
   }
   details .hint {
     padding: 6px 0 8px;
+  }
+  .link {
+    padding: 0 0 0 6px;
+    border: 0;
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    text-decoration: underline;
+    cursor: pointer;
   }
   .pair {
     display: grid;

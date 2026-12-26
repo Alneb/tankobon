@@ -74,7 +74,7 @@ pub fn analyse(v: &Volume, workers: usize) -> Result<Analysis, PrepareError> {
         note = Some("Contents pages cannot be read: tesseract is not installed.".to_owned());
     } else if let Some(c) = find_contents(v, &ids, &classes) {
         for i in c.entries.iter().filter_map(|e| e.index).filter(|i| *i > 0) {
-            upsert_candidate(&mut found, i, 1.0, "the contents page says so");
+            upsert_candidate(&mut found, i, 1.0, "listed in the contents");
         }
         contents = Some(c);
     } else {
@@ -240,7 +240,8 @@ fn stats_from_gray(buf: &[u8]) -> PageStats {
 
 fn classify(s: Option<&PageStats>) -> PageClass {
     let Some(s) = s else { return PageClass::default() };
-    let near_blank = s.white >= 0.985 || s.black >= 0.985;
+    // A title of a few words covers less than a page number's worth of the page, but fills some rows of it.
+    let near_blank = s.black >= 0.985 || (s.white >= 0.985 && s.ink_rows < 0.015);
     // Title-style: mostly white, ink confined to ≤ 35% of the rows — but NOT effectively blank.
     let sparse = !near_blank && s.white >= 0.80 && s.ink_rows <= 0.35 && s.ink_rows > 0.0;
     PageClass { near_blank, sparse }
@@ -259,14 +260,14 @@ fn visual_candidates(classes: &[PageClass]) -> Vec<Candidate> {
         let mut why: Vec<&str> = Vec::new();
         if classes[i - 1].near_blank && !classes[i].near_blank {
             score += 0.75;
-            why.push("follows a blank page");
+            why.push("after a blank page");
         }
         if classes[i].sparse && !classes[i - 1].sparse {
             score += 0.6;
-            why.push("title-style page (sparse)");
+            why.push("looks like a title page");
         }
         if score > 0.0 {
-            cands.push(Candidate { index: i, score: score.min(0.95), reason: why.join(" + ") });
+            cands.push(Candidate { index: i, score: score.min(0.95), reason: why.join(", ") });
         }
     }
     // Two candidates closer than a plausible minimum chapter (4 pages): keep the stronger.
@@ -290,7 +291,7 @@ fn upsert_candidate(cands: &mut Vec<Candidate>, index: usize, score: f32, reason
         c.index = index;
         c.score = c.score.max(score);
         if !c.reason.contains(reason) {
-            c.reason = format!("{} + {}", c.reason, reason);
+            c.reason = format!("{}, {}", c.reason, reason);
         }
     } else {
         cands.push(Candidate { index, score, reason: reason.to_string() });
@@ -502,6 +503,24 @@ mod tests {
     }
 
     #[test]
+    fn a_page_with_only_a_short_title_is_a_start_and_not_a_blank_page() {
+        let mut title = gray(255);
+        let mid = (H / 2) * W;
+        for row in 0..H.div_ceil(30) {
+            title[mid + row * W + W / 3..mid + row * W + W / 3 + W / 8].fill(0);
+        }
+        let class = |b: &[u8]| classify(Some(&stats_from_gray(b)));
+        assert!(!class(&title).near_blank && class(&title).sparse);
+        let full = gray(120);
+        let found = visual_candidates(&[class(&full), class(&gray(255)), class(&title), class(&full), class(&full)]);
+        assert_eq!(found.iter().map(|c| c.index).collect::<Vec<_>>(), [2]);
+        // A page number alone is still a blank page.
+        let mut number = gray(255);
+        number[mid + W / 2..mid + W / 2 + 3].fill(0);
+        assert!(class(&number).near_blank);
+    }
+
+    #[test]
     fn candidates_after_blank_and_title() {
         let body = PageClass { near_blank: false, sparse: false };
         let blank = PageClass { near_blank: true, sparse: false };
@@ -510,7 +529,7 @@ mod tests {
         let classes = vec![body, body, blank, title, body, body, body, body, body, title, body];
         let c = visual_candidates(&classes);
         assert_eq!(c.iter().map(|x| x.index).collect::<Vec<_>>(), vec![3, 9]);
-        assert!(c[0].reason.contains("blank") && c[0].reason.contains("title-style"));
+        assert!(c[0].reason.contains("blank page") && c[0].reason.contains("title page"));
         assert!(c[0].score > c[1].score);
     }
 

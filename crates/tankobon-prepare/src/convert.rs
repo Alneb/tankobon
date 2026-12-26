@@ -40,6 +40,8 @@ pub struct Conversion {
     pub jpeg: JpegMode,
     /// `None` keeps PNG and WebP pages lossless.
     pub png_distance: Option<f32>,
+    /// With loss, but in the mode that suits line art.
+    pub png_modular: bool,
     pub progressive: bool,
     /// 0 to 4: larger files that weak readers open faster.
     pub faster_decoding: u8,
@@ -55,6 +57,7 @@ impl Default for Conversion {
             effort: 9,
             jpeg: JpegMode::Modular,
             png_distance: None,
+            png_modular: false,
             progressive: false,
             faster_decoding: 0,
             workers: 1,
@@ -161,7 +164,7 @@ fn one(src: &Path, c: &Conversion, report: &dyn Report) -> Result<Done, PrepareE
             JpegMode::Lossless => Recipe::Transcode,
         }]
     } else {
-        vec![Recipe::Encode { distance: c.png_distance.unwrap_or(0.0), modular: false }]
+        vec![Recipe::Encode { distance: c.png_distance.unwrap_or(0.0), modular: c.png_modular && c.png_distance.is_some() }]
     };
     if recipes.is_empty() {
         return Ok(kept("kept as it is"));

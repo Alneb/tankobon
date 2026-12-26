@@ -153,6 +153,16 @@ export const api = {
   prepareFolder: (path) => call(`/api/prepare/folder?path=${encodeURIComponent(path)}`),
   /** @param {"scan"|"plan"|"titles"|"titles/read"|"analysis"|"contents"|"jobs"} what @param {object} body */
   prepareAsk: (what, body) => send(`/api/prepare/${what}`, "POST", body),
+  /** Where chapters may start in a volume. Takes minutes for a large one; null when `stop` said to give up waiting.
+   * @param {string} path @param {boolean} refresh @param {() => boolean} stop @returns {Promise<import("../prepare/model.js").Analysis|null>} */
+  async analyse(path, refresh, stop) {
+    let r = await api.prepareAsk("analysis", { path, refresh });
+    while (r.pending && !stop()) {
+      await new Promise((ok) => setTimeout(ok, 1500));
+      if (!stop()) r = await api.prepareAsk("analysis", { path });
+    }
+    return r.analysis ?? null;
+  },
   /** @param {number} id @param {"pause"|"resume"|"restart"} what */
   prepareJob: (id, what) => call(`/api/prepare/jobs/${id}/${what}`, { method: "POST" }),
   /** @param {number} id */
