@@ -43,6 +43,7 @@ import io.github.alneb.tankobon.UpdateSettings
 import io.github.alneb.tankobon.UpdateStatus
 import io.github.alneb.tankobon.json
 import io.github.alneb.tankobon.now
+import io.github.alneb.tankobon.quietly
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
