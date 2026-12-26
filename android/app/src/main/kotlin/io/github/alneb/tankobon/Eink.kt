@@ -55,7 +55,7 @@ object Eink {
   val access: Access by lazy {
     when {
       helper == null -> Access.NONE
-      runCatching { helper.getMethod("applyGCOnce") }.isSuccess -> Access.OPEN
+      runCatching { helper!!.getMethod("applyGCOnce") }.isSuccess -> Access.OPEN
       else -> Access.HIDDEN
     }
   }

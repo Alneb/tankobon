@@ -18,7 +18,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Side by side, so that what is wrong shows after the slowest and not after all.
   app:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: build, tasks: ":app:assembleDebug" }
+          - { name: test, tasks: ":app:testDebugUnitTest" }
+          - { name: lint, tasks: ":app:lintDebug" }
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -37,18 +46,17 @@ jobs:
             ~/.gradle/wrapper
           key: gradle-${{ hashFiles('android/**/*.gradle.kts', 'android/gradle/wrapper/*.properties') }}
           restore-keys: gradle-
-      # Before the release, which takes longest: what is wrong shows sooner.
-      - name: Build, test and lint
-        working-directory: android
-        run: ./gradlew --no-daemon --continue :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
-      - uses: actions/upload-artifact@v4
+      - working-directory: android
+        run: ./gradlew --no-daemon --continue ${{ matrix.tasks }}
+      - if: matrix.name == 'build'
+        uses: actions/upload-artifact@v4
         with:
           name: tankobon-debug-apk
           path: android/app/build/outputs/apk/debug/*.apk
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: reports
+          name: reports-${{ matrix.name }}
           path: android/app/build/reports
 
   release:
