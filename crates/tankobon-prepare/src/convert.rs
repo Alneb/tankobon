@@ -2,16 +2,16 @@
 //! (`00012_p.png` → `00012_p.jxl`), so a job that was stopped finds what it finished.
 
 use crate::pages::{Page, kind_of};
-use crate::recipe::{HEAD_BYTES, Recipe, candidates, classify, pick};
+use crate::recipe::{HEAD_BYTES, PageSource, Recipe, candidates, classify, pick};
 use crate::run::Report;
 use crate::{PrepareError, invalid};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::time::Duration;
 use tankobon_files::PageKind;
 
@@ -93,18 +93,68 @@ struct Done {
     recipe: String,
 }
 
+/// Lossy WebP pages tried in a volume before the rest are left alone.
+const SAMPLE: usize = 12;
+
+/// Whether lossy WebP pages are worth trying in this volume. They seldom are (none of 150 in a real one), and each costs
+/// three encodes, so a sample from all over the volume goes first, and the rest are tried only if one of it shrank.
+struct Webps {
+    sample: HashSet<PathBuf>,
+    tried: AtomicUsize,
+    shrank: AtomicBool,
+}
+
+impl Webps {
+    /// The pages in the order to convert them, the sample first.
+    fn plan<'a>(pages: &[&'a Page], c: &Conversion) -> (Vec<&'a Page>, Self) {
+        let lossy: Vec<&Page> = if c.auto { pages.iter().copied().filter(|p| is_lossy_webp(&p.file)).collect() } else { Vec::new() };
+        let sample: HashSet<PathBuf> = if lossy.len() > SAMPLE {
+            // The middle of each twelfth: the first pages are covers and colour, unlike the rest.
+            (0..SAMPLE).map(|i| lossy[(2 * i + 1) * lossy.len() / (2 * SAMPLE)].file.clone()).collect()
+        } else {
+            HashSet::new()
+        };
+        let mut order = pages.to_vec();
+        order.sort_by_key(|p| !sample.contains(&p.file));
+        (order, Self { sample, tried: AtomicUsize::new(0), shrank: AtomicBool::new(false) })
+    }
+
+    fn not_worth_it(&self, page: &Path) -> bool {
+        !self.sample.is_empty()
+            && !self.sample.contains(page)
+            && self.tried.load(Relaxed) >= self.sample.len()
+            && !self.shrank.load(Relaxed)
+    }
+
+    fn note(&self, page: &Path, d: &Done) {
+        if self.sample.contains(page) {
+            self.shrank.fetch_or(d.after < d.before, Relaxed);
+            self.tried.fetch_add(1, Relaxed);
+        }
+    }
+}
+
+fn is_lossy_webp(file: &Path) -> bool {
+    let mut head = Vec::new();
+    let read = std::fs::File::open(file).and_then(|f| f.take(HEAD_BYTES as u64).read_to_end(&mut head));
+    read.is_ok() && classify("page", &head) == PageSource::WebpLossy
+}
+
 /// Converts `pages`, `workers` at a time. A page that cannot be converted keeps its original and is counted.
 pub fn convert(pages: &[&Page], c: &Conversion, report: &dyn Report, progress: &(dyn Fn(usize) + Sync)) -> Result<Converted, PrepareError> {
     let (next, done, before, after) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicU64::new(0), AtomicU64::new(0));
     let failed = AtomicUsize::new(0);
+    let (pages, webps) = Webps::plan(pages, c);
     let recipes: Mutex<BTreeMap<String, u32>> = Mutex::default();
     std::thread::scope(|scope| {
         for _ in 0..usize::from(c.workers).min(pages.len()) {
             scope.spawn(|| {
                 while !report.stopped() {
                     let Some(p) = pages.get(next.fetch_add(1, Relaxed)) else { break };
-                    match one(&p.file, c, report) {
+                    let result = if webps.not_worth_it(&p.file) { leave(&p.file) } else { one(&p.file, c, report) };
+                    match result {
                         Ok(d) => {
+                            webps.note(&p.file, &d);
                             before.fetch_add(d.before, Relaxed);
                             after.fetch_add(d.after, Relaxed);
                             *recipes.lock().unwrap_or_else(std::sync::PoisonError::into_inner).entry(d.recipe).or_insert(0) += 1;
@@ -135,6 +185,13 @@ pub fn convert(pages: &[&Page], c: &Conversion, report: &dyn Report, progress: &
 pub fn result_of(p: &Page) -> PathBuf {
     let jxl = p.file.with_extension("jxl");
     if jxl.is_file() { jxl } else { p.file.clone() }
+}
+
+/// A page like those that did not shrink.
+fn leave(src: &Path) -> Result<Done, PrepareError> {
+    let before = std::fs::metadata(src)?.len();
+    let after = std::fs::metadata(src.with_extension("jxl")).map_or(before, |m| m.len());
+    Ok(Done { before, after, recipe: "original kept, pages like it did not get smaller".into() })
 }
 
 fn one(src: &Path, c: &Conversion, report: &dyn Report) -> Result<Done, PrepareError> {
@@ -284,4 +341,54 @@ fn cjxl(input: &Path, out: &Path, r: Recipe, is_jpeg: bool, effort: u8, c: &Conv
     };
     let n = std::fs::metadata(out).map_or(0, |m| m.len());
     if status.success() && n > 0 { Ok(n) } else { Err(PrepareError::Tool("cjxl could not encode it".into())) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `n` pages that say they are lossy WebP, after one PNG.
+    fn volume(dir: &Path, n: usize) -> Vec<Page> {
+        let mut webp = b"RIFF\0\0\0\0WEBPVP8 ".to_vec();
+        webp.resize(64, 0);
+        (0..=n)
+            .map(|i| {
+                let file = dir.join(format!("{i:03}.img"));
+                std::fs::write(&file, if i == 0 { b"\x89PNG\r\n\x1a\n".to_vec() } else { webp.clone() }).expect("write");
+                Page { name: format!("{i:03}.webp"), id: String::new(), number: 0, file }
+            })
+            .collect()
+    }
+
+    fn done(after: u64) -> Done {
+        Done { before: 10, after, recipe: String::new() }
+    }
+
+    #[test]
+    fn webp_pages_are_left_alone_once_a_sample_did_not_shrink() {
+        let dir = tempfile::tempdir().expect("dir");
+        let pages = volume(dir.path(), 100);
+        let all: Vec<&Page> = pages.iter().collect();
+        let auto = Conversion::default();
+        let (order, w) = Webps::plan(&all, &auto);
+        assert_eq!((order.len(), w.sample.len()), (101, SAMPLE));
+        assert!(order[..SAMPLE].iter().all(|p| w.sample.contains(&p.file)));
+        assert!(!w.sample.contains(&pages[0].file), "only lossy WebP is sampled");
+        let rest = &order[SAMPLE + 5].file;
+        for p in &order[..SAMPLE - 1] {
+            w.note(&p.file, &done(10));
+        }
+        assert!(!w.not_worth_it(rest), "not before the whole sample is in");
+        w.note(&order[SAMPLE - 1].file, &done(10));
+        assert!(w.not_worth_it(rest));
+
+        let (order, w) = Webps::plan(&all, &auto);
+        for (i, p) in order[..SAMPLE].iter().enumerate() {
+            w.note(&p.file, &done(if i == 4 { 9 } else { 10 }));
+        }
+        assert!(!w.not_worth_it(rest), "one that shrank keeps all being tried");
+        // A chosen method is used on every page, and few pages are all tried.
+        assert!(Webps::plan(&all, &Conversion { auto: false, ..auto }).1.sample.is_empty());
+        assert!(Webps::plan(&all[..SAMPLE], &auto).1.sample.is_empty());
+    }
 }

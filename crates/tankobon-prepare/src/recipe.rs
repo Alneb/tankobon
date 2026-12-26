@@ -195,10 +195,9 @@ pub fn describe(source: PageSource) -> (&'static str, &'static str) {
             "which one wins depends on the page, so each is tried quickly and the winner is encoded for real",
         ),
         PageSource::LosslessImage => ("lossless", "PNG or lossless WebP: nothing has been thrown away, and none is"),
-        PageSource::WebpLossy => (
-            "try lossless and modular; keep the original if neither shrinks it",
-            "lossy WebP is already tight: most pages keep the original, line art can still shrink",
-        ),
+        PageSource::WebpLossy => {
+            ("try twelve pages of the volume; keep all originals if none shrinks", "lossy WebP is already small and seldom gets smaller")
+        }
         PageSource::Animated => ("kept as it is", "animated WebP: a still would lose the animation"),
         PageSource::Modern => ("kept as it is", "already JXL or AVIF"),
         PageSource::Unknown => ("decided when extracted", "inside a RAR, or an unrecognised file: judged by its name at run time"),

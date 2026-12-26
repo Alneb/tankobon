@@ -23,6 +23,11 @@ static BASIC: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"ch\. *{NUMBER}"))
 static NUMBER_RE: LazyLock<Regex> = LazyLock::new(|| re(NUMBER));
 /// `Punch Ver002 028` gives `Punch  028`.
 static UNWANTED: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:ver|version)[^a-z]?[0-9]+"));
+/// `Chapter 083 (V09) - September 2nd: Part 5`, as files are named here: what follows is a title, and says no number.
+static OWN_NAME: LazyLock<Regex> = LazyLock::new(|| re(r"(\bchapter [0-9]{3,}(?:\.[0-9]+)? \(v[0-9]+\)) - .*$"));
+/// `016x5` and `018#1` give `016.5` and `018.1`: extras in files made by coldstore. Three digits, so that `2x4` in a
+/// title stays as it is.
+static EXTRA_OF: LazyLock<Regex> = LazyLock::new(|| re(r"\b([0-9]{3,})[x#]([0-9])\b"));
 /// `12 special` gives `12special`.
 static UNWANTED_SPACE: LazyLock<Regex> = LazyLock::new(|| re(r"\s(extra|special|omake)"));
 /// A volume or season; the short forms only right before the number, since `s` also ends words.
@@ -138,7 +143,8 @@ pub fn recognize(title: &str, chapters: &[Listed<'_>]) -> Vec<Numbering> {
 fn clean_name(title: &str, name: &str) -> String {
     let lower = name.to_lowercase();
     let t = title.trim().to_lowercase();
-    if t.is_empty() { lower } else { lower.replace(&t, "") }
+    let rest = if t.is_empty() { lower } else { lower.replace(&t, "") };
+    OWN_NAME.replace(&EXTRA_OF.replace_all(&rest, "$1.$2"), "$1").into_owned()
 }
 
 /// Replaces each range with a space, from the last so the earlier ones stay where they are.
@@ -379,6 +385,16 @@ mod tests {
         one("Solanin", "Solanin 028.a Vol. 2", Some("2"), Some("28a"));
         one("Solanin", "Solanin 028.b Vol. 2", Some("2"), Some("28b"));
         one("Solanin", "Solanin 028.extra Vol. 2", Some("2"), Some("28.99"));
+    }
+
+    #[test]
+    fn extras_as_coldstore_names_them() {
+        one("Monster", "Chapter 016x5 (V02) - Extras", Some("2"), Some("16.5"));
+        one("Land of the Lustrous", "Land of the Lustrous - V06 - 044x1", Some("6"), Some("44.1"));
+        one("Dr. STONE", "Chapter 232#4 (V27)", Some("27"), Some("232.4"));
+        one("Hunter × Hunter", "Chapter 083 (V09) - September 2nd_ Part 5", Some("9"), Some("83"));
+        one("Some Series", "Chapter 12 - 2x4", None, Some("12"));
+        one("Some Series", "Chapter 12 1920x1080", None, Some("12"));
     }
 
     #[test]

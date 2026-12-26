@@ -72,7 +72,7 @@ By default each page is judged by its first bytes, not its extension (`recipe.rs
 | JPEG of low quality | the reversible transcode |
 | other JPEG | transcode, modular and VarDCT, quickly (effort 3); the best is then encoded for real |
 | PNG, lossless WebP | lossless |
-| lossy WebP | lossless and modular |
+| lossy WebP | lossless and modular, on twelve pages of the volume; if none of them shrinks, all keep their original |
 | animated WebP, JPEG XL, AVIF | nothing: kept as they are |
 
 An exact method wins unless a lossy one is more than 5 % smaller. **A page never gets bigger**: when nothing shrinks it, the
@@ -95,7 +95,7 @@ One method for every page can be chosen instead. Pages can also be made faster t
 ## Not done
 
 - Contents pages are read in English only; other languages often still work, since numbers matter most.
-- Tested with drawn volumes only so far, and with no RAR.
+- No RAR has been tried yet.
 - What kind a page in a RAR is, is known only once it is unpacked, so the preview cannot say.
 
 This is the Manga tab of coldstore, by the same author, moved here. Differences: no Python, `djxl` or `dwebp`; chapters are

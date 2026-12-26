@@ -233,38 +233,6 @@ pub(crate) async fn page(st: &AppState, chapter: i64, n: usize) -> ApiResult<(Pa
     .map_err(internal)?
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn source_answers_become_rows() {
-        let m = RemoteManga {
-            url: "/m/1".into(),
-            title: " Blue Box ".into(),
-            genre: Some("Romance, Sports,,".into()),
-            status: 6,
-            author: Some("  ".into()),
-            ..RemoteManga::default()
-        };
-        let chapters = vec![
-            RemoteChapter {
-                url: "/c/2".into(),
-                name: "Blue Box Ch. 2.5".into(),
-                chapter_number: -1.0,
-                date_upload: 1_700_000_000_000,
-                ..Default::default()
-            },
-            RemoteChapter { url: "/c/1".into(), name: "Vol.1 Chapter 1".into(), chapter_number: 1.0, ..Default::default() },
-        ];
-        let (s, c) = into_store(&m, &chapters);
-        assert_eq!((s.title.as_str(), s.genres.as_str(), s.status.as_str(), s.author), ("Blue Box", "Romance, Sports", "on hiatus", None));
-        assert_eq!(c[0].number, Some(2.5));
-        assert_eq!(c[0].uploaded_at, Some(1_700_000_000));
-        assert_eq!((c[1].number, c[1].volume, c[1].uploaded_at), (Some(1.0), Some(1.0), None));
-    }
-}
-
 #[derive(Deserialize)]
 pub struct MigrateBody {
     /// The target: a series on another source, as Browse or a search showed it.
@@ -318,5 +286,37 @@ fn id_from_string<'de, D: serde::Deserializer<'de>>(d: D) -> Result<i64, D::Erro
     match Id::deserialize(d)? {
         Id::S(s) => s.parse().map_err(serde::de::Error::custom),
         Id::N(n) => Ok(n),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn source_answers_become_rows() {
+        let m = RemoteManga {
+            url: "/m/1".into(),
+            title: " Blue Box ".into(),
+            genre: Some("Romance, Sports,,".into()),
+            status: 6,
+            author: Some("  ".into()),
+            ..RemoteManga::default()
+        };
+        let chapters = vec![
+            RemoteChapter {
+                url: "/c/2".into(),
+                name: "Blue Box Ch. 2.5".into(),
+                chapter_number: -1.0,
+                date_upload: 1_700_000_000_000,
+                ..Default::default()
+            },
+            RemoteChapter { url: "/c/1".into(), name: "Vol.1 Chapter 1".into(), chapter_number: 1.0, ..Default::default() },
+        ];
+        let (s, c) = into_store(&m, &chapters);
+        assert_eq!((s.title.as_str(), s.genres.as_str(), s.status.as_str(), s.author), ("Blue Box", "Romance, Sports", "on hiatus", None));
+        assert_eq!(c[0].number, Some(2.5));
+        assert_eq!(c[0].uploaded_at, Some(1_700_000_000));
+        assert_eq!((c[1].number, c[1].volume, c[1].uploaded_at), (Some(1.0), Some(1.0), None));
     }
 }
