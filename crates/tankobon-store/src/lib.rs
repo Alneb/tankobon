@@ -13,6 +13,7 @@ mod import;
 mod library;
 mod listing;
 mod migrate;
+mod notes;
 mod prepare;
 mod remote;
 mod shares;
@@ -25,6 +26,7 @@ pub use import::{ImportChapter, ImportReport, ImportSeries};
 pub use library::{ChapterEvent, ChapterFile, ChapterRow, CoverSource, LOCAL, LibraryItem, Progress, SeriesDetail, SyncReport};
 pub use listing::{ChapterWant, ListedChapter, SeriesRow, SeriesWant};
 pub use migrate::{MigrateOptions, Migrated};
+pub use notes::PageNotes;
 pub use prepare::{PrepareJob, PrepareState};
 pub use remote::{RemoteChapterIn, RemoteChapterRef, RemoteSeriesIn, RemoteSeriesRef, RemoteSync};
 use rusqlite::Connection;
@@ -185,6 +187,15 @@ const MIGRATIONS: &[&str] = &[
         num TEXT NOT NULL,
         title TEXT NOT NULL,
         PRIMARY KEY (series, num)
+    ) STRICT;",
+    // 12: what was written on pages with a pen. `seq` never comes twice, so a device can ask for what is new to it.
+    "CREATE TABLE page_notes (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        chapter_id INTEGER NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,
+        page INTEGER NOT NULL,
+        at INTEGER NOT NULL,
+        strokes TEXT NOT NULL,
+        UNIQUE (chapter_id, page)
     ) STRICT;",
 ];
 

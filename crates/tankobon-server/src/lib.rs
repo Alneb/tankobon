@@ -217,6 +217,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/chapters/{id}/pages/{n}", get(api::page))
         .route("/api/chapters/{id}/progress", put(api::progress))
         .route("/api/chapters/{id}/bookmark", put(api::bookmark))
+        .route("/api/chapters/{id}/notes/{page}", put(api::write_notes))
+        .route("/api/notes", get(api::notes))
         .route("/api/shares", get(shares::list))
         .route("/api/shares/{token}", patch(shares::update).delete(shares::delete))
         .route("/api/series/{id}/shares", post(shares::create))
@@ -394,6 +396,36 @@ mod tests {
         assert!(b.starts_with('{'), "{b}");
         // Any other path is the app (it routes in the browser).
         assert_eq!(get(&f.state, "/library").await.0, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn notes_on_pages_the_newest_stays() {
+        let f = fixture().await;
+        let lib = json(&get(&f.state, "/api/library").await.1);
+        let s = json(&get(&f.state, &format!("/api/series/{}", lib["series"][0]["id"])).await.1);
+        let ch = s["chapters"][1]["id"].as_i64().expect("chapter id");
+        let write = async |ch: i64, page: i64, body: &str| {
+            let req = Request::put(format!("/api/chapters/{ch}/notes/{page}")).header(header::CONTENT_TYPE, "application/json");
+            call(&f.state, req.body(Body::from(body.to_owned())).expect("request")).await
+        };
+        let kept = |a: (StatusCode, Vec<u8>)| (a.0, jb(&a.1)["kept"].clone());
+        assert_eq!(kept(write(ch, 1, r#"{"at":20,"strokes":[{"width":4}]}"#).await), (StatusCode::OK, true.into()));
+        assert_eq!(kept(write(ch, 0, r#"{"at":5,"strokes":[{"width":1}]}"#).await), (StatusCode::OK, true.into()));
+        assert_eq!(kept(write(ch, 1, r#"{"at":10,"strokes":[]}"#).await), (StatusCode::OK, false.into()));
+        assert_eq!(write(ch + 100, 1, r#"{"at":10,"strokes":[]}"#).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(write(ch, 1, r#"{"at":30,"strokes":{}}"#).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+
+        let all = json(&get(&f.state, "/api/notes").await.1);
+        assert_eq!(all["pages"].as_array().expect("pages").len(), 2);
+        assert_eq!((&all["pages"][0]["page"], &all["pages"][0]["strokes"][0]["width"]), (&1.into(), &4.into()));
+        assert_eq!((&all["pages"][0]["series"], &all["pages"][0]["chapter"]), (&"Alpha".into(), &"Chapter 2".into()));
+
+        // Wiped later: told again, as an empty page.
+        assert_eq!(kept(write(ch, 1, r#"{"at":30,"strokes":[]}"#).await), (StatusCode::OK, true.into()));
+        let new = json(&get(&f.state, &format!("/api/notes?since={}", all["latest"])).await.1);
+        assert_eq!(new["pages"].as_array().expect("pages").len(), 1);
+        assert_eq!((&new["pages"][0]["page"], &new["pages"][0]["strokes"]), (&1.into(), &serde_json::json!([])));
+        assert_eq!(new["pages"][0]["seq"], new["latest"]);
     }
 
     #[tokio::test]

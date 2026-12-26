@@ -265,6 +265,8 @@ mod tests {
         for (method, path) in [
             ("GET", "/api/shares".to_owned()),
             ("GET", "/api/history".into()),
+            ("GET", "/api/notes".into()),
+            ("PUT", format!("/api/chapters/{chapter}/notes/0")),
             ("GET", "/api/extensions".into()),
             ("GET", "/api/events".into()),
             // The live part of Suwayomi's API, and its backups.

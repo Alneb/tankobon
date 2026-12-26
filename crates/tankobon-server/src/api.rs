@@ -437,6 +437,41 @@ pub async fn bookmark(State(st): State<AppState>, Path(id): Path<i64>, Json(b): 
     if ok { Ok(StatusCode::NO_CONTENT) } else { Err(not_found("chapter")) }
 }
 
+// Notes on pages --------------------------------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+pub struct WrittenPage {
+    at: i64,
+    strokes: Vec<Value>,
+}
+
+/// `PUT /api/chapters/{id}/notes/{page}`: what is written on a page now, by a device that wrote it `at` then.
+pub async fn write_notes(
+    State(st): State<AppState>,
+    Path((id, page)): Path<(i64, i64)>,
+    Json(w): Json<WrittenPage>,
+) -> ApiResult<Json<Value>> {
+    if !(0..100_000).contains(&page) {
+        return Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY, "no such page".into()));
+    }
+    match with_store(&st, move |s| s.set_page_notes(id, page, w.at, &w.strokes)).await? {
+        Some(kept) => Ok(Json(json!({ "kept": kept }))),
+        None => Err(not_found("chapter")),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct Since {
+    #[serde(default)]
+    since: i64,
+}
+
+/// `GET /api/notes?since=`: the pages written on since, some at a time.
+pub async fn notes(State(st): State<AppState>, Query(q): Query<Since>) -> ApiResult<Json<Value>> {
+    let (pages, latest) = with_store(&st, move |s| s.page_notes(q.since, 50)).await?;
+    Ok(Json(json!({ "pages": pages, "latest": latest })))
+}
+
 // Categories ------------------------------------------------------------------------------------------------------
 
 pub async fn categories(State(st): State<AppState>) -> ApiResult<Json<Value>> {

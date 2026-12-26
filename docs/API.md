@@ -32,6 +32,8 @@ Apps made for Suwayomi use [its API](#suwayomis-api) instead. Who may ask for wh
 | `PUT /api/chapters/{id}/progress` | `{page, finished, seconds?, incognito?}`: where you are; `finished` marks it read; `seconds` adds reading time (at most 600 a save); `incognito` keeps the page and read mark but leaves History alone |
 | `POST /api/chapters/read` | `{ids, read}`: mark chapters read or unread (unread forgets the page) |
 | `PUT /api/chapters/{id}/bookmark` | `{on}` |
+| `PUT /api/chapters/{id}/notes/{page}` | `{at, strokes}` → `{kept}`: what is written on a page (0-based) now. `at`: when, in milliseconds since 1970; an older one than the server has is not kept. `strokes`: a list, empty for a wiped page; each is `{colour, width, points}`, the points x and y in turn, in ten-thousandths of the page's width and height, the width in those of its width, the colour as Android's ARGB number |
+| `GET /api/notes?since=` | `{pages: [{seq, chapter_id, page, at, strokes, chapter, series_id, series}], latest}`: pages whose notes changed after `since` (a `seq`), at most 50, oldest change first; ask again with the last `seq` until none come |
 | `POST /api/series/read` | `{series, read}`: mark every chapter of these series read or unread |
 | `GET /api/categories` | `{categories: [{id, name, position, sort, count}]}` in tab order |
 | `POST /api/categories` | `{name}` → 201 `{id}`; 422 when the name is empty or already used (case ignored) |
