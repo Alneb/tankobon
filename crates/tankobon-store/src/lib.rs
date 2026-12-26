@@ -4,6 +4,7 @@
 //!
 //! Schema changes go through [`MIGRATIONS`] (one entry per `user_version`), never through ad-hoc ALTERs.
 
+mod ahead;
 mod categories;
 mod cleanup;
 mod downloads;

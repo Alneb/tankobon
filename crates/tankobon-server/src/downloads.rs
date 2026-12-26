@@ -91,7 +91,7 @@ impl Downloads {
         self.events.send(kind, &body);
     }
 
-    fn changed(&self) {
+    pub(crate) fn changed(&self) {
         self.send("queue");
         self.wake.notify_one();
     }

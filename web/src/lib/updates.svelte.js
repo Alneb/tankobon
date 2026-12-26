@@ -9,7 +9,7 @@ import { listen } from "./events.svelte.js";
  * @typedef {{ series_id: number, title: string, reason: "completed"|"unread"|"not_started"|"not_expected", until: number|null }} Skipped
  * @typedef {{ series_id: number, title: string, source: string, source_name: string, error: string }} Failed
  * @typedef {{ trigger: string, category: number|null, started_at: number, finished_at: number|null, checked: number, total: number, new_chapters: number, queued: number, cancelled: boolean, found: Found[], skipped: Skipped[], errors: Failed[] }} Report
- * @typedef {{ interval_hours: number, include: number[], exclude: number[], skip_completed: boolean, skip_unread: boolean, skip_not_started: boolean, smart: boolean, auto_download: boolean, download_include: number[], download_exclude: number[], download_new_only: boolean, download_if_caught_up: boolean, download_limit: number, delete_after_read: number|null, delete_on_mark_read: boolean, delete_exclude: number[] }} Settings
+ * @typedef {{ interval_hours: number, include: number[], exclude: number[], skip_completed: boolean, skip_unread: boolean, skip_not_started: boolean, smart: boolean, auto_download: boolean, download_include: number[], download_exclude: number[], download_new_only: boolean, download_if_caught_up: boolean, download_limit: number, download_ahead: number, delete_after_read: number|null, delete_on_mark_read: boolean, delete_exclude: number[] }} Settings
  */
 
 export const updates = $state({

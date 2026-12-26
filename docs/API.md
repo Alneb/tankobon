@@ -81,7 +81,9 @@ Settings (`PUT /api/library/update/settings`, kept in the index): `interval_hour
 `include`/`exclude` (category ids, 0 = no category; exclude wins, an empty include list is every category),
 `skip_completed`, `skip_unread`, `skip_not_started`, `smart` (skip a series until its next chapter is due),
 `auto_download`, `download_include`/`download_exclude`, `download_new_only` (not a number already read under another
-upload), `download_if_caught_up`, `download_limit` (per series per update, 0 = no limit), `delete_after_read`
+upload), `download_if_caught_up`, `download_limit` (per series per update, 0 = no limit),
+`download_ahead` (once a quarter of a downloaded chapter is read, queue what is missing of the next N unread chapters;
+0 = off, at most 20), `delete_after_read`
 (null = never; 0 = the chapter just finished, N = the chapter N places before it, at most 5), `delete_on_mark_read`,
 `delete_exclude` (categories never cleaned). Delete after read only removes downloads of online series that are
 read and not bookmarked, a few minutes (5) after the series was last read; `POST /api/chapters/read` answers how

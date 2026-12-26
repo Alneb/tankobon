@@ -9,13 +9,13 @@ publish = false
 rust-version.workspace = true
 
 [dependencies]
+serde_json.workspace = true
 tankobon-files.workspace = true
 serde.workspace = true
 rusqlite.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
 tempfile.workspace = true
 tankobon-core.workspace = true
 

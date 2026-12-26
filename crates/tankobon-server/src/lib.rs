@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use tankobon_files::DecodeCache;
 use tankobon_store::{Store, SyncReport};
 
+mod ahead;
 mod answers;
 mod api;
 pub mod cleanup;
@@ -55,6 +56,8 @@ pub struct AppState {
     pub shares: Arc<shares::Guard>,
     /// Chapters to delete after reading, once their series is no longer being read.
     pub cleanup: Arc<cleanup::Cleanup>,
+    /// Which chapters already queued the ones after them.
+    pub ahead: Arc<ahead::Ahead>,
 }
 
 impl AppState {
@@ -77,6 +80,7 @@ impl AppState {
             updates: Arc::default(),
             shares: Arc::new(shares::Guard::new(side.join("share-unlock.key"))),
             cleanup: Arc::default(),
+            ahead: Arc::default(),
             events,
             default_repos: Arc::default(),
         }
@@ -501,6 +505,40 @@ mod tests {
         assert_eq!(jb(&call(&f.state, mark).await.1)["deleted"], 1);
         assert_eq!(files(), 2);
         assert!(dir.join("Chapter 4.cbz").exists() && dir.join("series.json").exists());
+    }
+
+    #[tokio::test]
+    async fn reading_a_download_queues_the_next_chapters_once() {
+        let f = fixture().await;
+        let chapters = {
+            let mut s = f.state.store.lock().expect("store");
+            let series = tankobon_store::RemoteSeriesIn { url: "/m/8".into(), title: "Green".into(), ..Default::default() };
+            let ch: Vec<_> = (1..=4)
+                .rev()
+                .map(|i| tankobon_store::RemoteChapterIn { url: format!("/c/{i}"), name: format!("Chapter {i}"), ..Default::default() })
+                .collect();
+            let id = s.sync_remote(7, &series, &ch, true, 1000).expect("sync").series_id;
+            let ids = s.chapters(id).expect("chapters").iter().map(|c| c.id).collect::<Vec<i64>>();
+            s.download_done(ids[0], "Green", "1.cbz", 20).expect("done");
+            ids
+        };
+        let turn = |page: i64| send("PUT", &format!("/api/chapters/{}/progress", chapters[0]), &format!(r#"{{"page":{page}}}"#));
+        let queue = || f.state.store.lock().expect("s").queue().expect("q").iter().map(|q| q.chapter_id).collect::<Vec<i64>>();
+
+        // Off by default.
+        assert_eq!(call(&f.state, turn(10)).await.0, StatusCode::NO_CONTENT);
+        assert!(queue().is_empty());
+        // On: nothing in the first quarter, then the next two.
+        let put = send("PUT", "/api/library/update/settings", r#"{"download_ahead":2}"#);
+        assert_eq!(call(&f.state, put).await.0, StatusCode::OK);
+        assert_eq!(call(&f.state, turn(2)).await.0, StatusCode::NO_CONTENT);
+        assert!(queue().is_empty());
+        assert_eq!(call(&f.state, turn(5)).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(queue(), chapters[1..3]);
+        // Taken out of the queue by hand: the next page does not bring it back.
+        f.state.store.lock().expect("s").dequeue(Some(&chapters[1..2])).expect("dequeue");
+        assert_eq!(call(&f.state, turn(6)).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(queue(), chapters[2..3]);
     }
 
     #[tokio::test]

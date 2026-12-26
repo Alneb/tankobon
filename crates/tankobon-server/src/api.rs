@@ -320,14 +320,17 @@ pub struct ProgressBody {
 
 pub async fn progress(State(st): State<AppState>, Path(id): Path<i64>, Json(p): Json<ProgressBody>) -> ApiResult<StatusCode> {
     let save = tankobon_store::Progress { page: p.page, finished: p.finished, now: now(), seconds: p.seconds, incognito: p.incognito };
-    let finished = p.finished;
+    let (page, finished) = (p.page, p.finished);
     let ok = with_store(&st, move |s| s.set_progress(id, save)).await?;
     if !ok {
         return Err(not_found("chapter"));
     }
-    // Delete after read must never cost the reader its progress save.
+    // Neither delete after read nor download ahead may cost the reader its progress save.
     if let Err(e) = crate::cleanup::on_progress(&st, id, finished).await {
         eprintln!("delete after read: {}", e.1);
+    }
+    if let Err(e) = crate::ahead::on_progress(&st, id, page, finished).await {
+        eprintln!("download ahead: {}", e.1);
     }
     Ok(StatusCode::NO_CONTENT)
 }

@@ -145,6 +145,13 @@
         per series in an update
       </label>
     {/if}
+    <label class="limit">
+      While you read a downloaded chapter, keep
+      <select value={s.download_ahead} onchange={(e) => save({ download_ahead: Number(e.currentTarget.value) })}>
+        {#each [0, 1, 2, 3, 5, 10] as n (n)}<option value={n}>{n === 0 ? "nothing more" : `the next ${n === 1 ? "chapter" : `${n} chapters`}`}</option>{/each}
+      </select>
+      downloaded
+    </label>
   </section>
 
   <section>

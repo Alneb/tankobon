@@ -46,6 +46,8 @@ pub struct UpdateSettings {
     pub download_if_caught_up: bool,
     /// At most this many per series per update; 0 is no limit.
     pub download_limit: u32,
+    /// Reading a downloaded chapter keeps this many unread chapters after it downloaded; 0 is off.
+    pub download_ahead: u32,
     /// Delete a downloaded chapter once read: the one this many places before the chapter just finished (0: that
     /// chapter itself). None: never.
     pub delete_after_read: Option<u32>,
@@ -71,6 +73,7 @@ impl Default for UpdateSettings {
             download_new_only: true,
             download_if_caught_up: false,
             download_limit: 0,
+            download_ahead: 0,
             delete_after_read: None,
             delete_on_mark_read: false,
             delete_exclude: Vec::new(),
@@ -89,6 +92,7 @@ impl UpdateSettings {
             self.interval_hours = self.interval_hours.clamp(Self::MIN_HOURS, 24 * 30);
         }
         self.download_limit = self.download_limit.min(1000);
+        self.download_ahead = self.download_ahead.min(20);
         self.delete_after_read = self.delete_after_read.map(|n| n.min(5));
         for v in [&mut self.include, &mut self.exclude, &mut self.download_include, &mut self.download_exclude, &mut self.delete_exclude] {
             v.sort_unstable();
