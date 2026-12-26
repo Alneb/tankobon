@@ -1,0 +1,26 @@
+[package]
+name = "tankobon-files"
+description = "The library on disk: scanning series folders, reading pages from CBZ files and folders, the JXL decode cache."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+rust-version.workspace = true
+
+[dependencies]
+tankobon-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+zip = { version = "2", default-features = false, features = ["deflate"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+rustix = { version = "1", default-features = false, features = ["std", "fs"] }
+crc32fast = "1"
+jxl-oxide = { version = "0.12", default-features = false, features = ["image"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

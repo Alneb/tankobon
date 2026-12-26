@@ -1,0 +1,23 @@
+[package]
+name = "tankobon-bridge"
+description = "The extension sidecar: a JVM helper, started on demand, that runs Tachiyomi-family extensions. This crate starts it, talks to it over stdin/stdout (JSON lines) and stops it when idle."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+flate2 = "1"
+rquickjs = "0.15"
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

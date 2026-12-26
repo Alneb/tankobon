@@ -1,0 +1,37 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/alneb/tankobon"
+rust-version = "1.99"
+
+# Versions pinned once here; crates opt in with `foo.workspace = true`.
+[workspace.dependencies]
+regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-perl", "unicode-case"] }
+tankobon-core = { path = "crates/tankobon-core" }
+tankobon-store = { path = "crates/tankobon-store" }
+tankobon-server = { path = "crates/tankobon-server" }
+tankobon-files = { path = "crates/tankobon-files" }
+tankobon-bridge = { path = "crates/tankobon-bridge" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+rusqlite = { version = "0.43", features = ["bundled"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "signal", "net", "process", "io-util", "time"] }
+tempfile = "3"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+
+# Release builds: whole-program optimisation, one codegen unit, no symbols (a smaller, faster binary).
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true

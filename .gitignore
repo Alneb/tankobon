@@ -1,0 +1,20 @@
+/target/
+*.db
+*.db-wal
+*.db-shm
+/scratch/
+/web/node_modules/
+/web/dist/
+
+# local notes, never published
+/docs/private/
+/docs/memory/
+
+# editor / tooling state
+/.claude
+/.idea
+/.vscode
+*.swp
+bridge/build/
+bridge/.gradle/
+bridge/.kotlin/

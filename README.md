@@ -1,0 +1,32 @@
+# tankobon
+
+A self-hosted manga server, written in Rust, with a web reader of its own.
+
+> **Status: early.** Nothing here is usable yet; the plan is being built step by step.
+
+What it is meant to be:
+
+- **Light.** One process and one SQLite file. A few megabytes of memory at rest, not a Java heap. Sources that
+  only exist as Tachiyomi extensions run in a small helper that starts when needed and stops when idle.
+- **The files are the truth.** A library of plain folders of `Chapter NNN - Title.cbz` files, each with a
+  `ComicInfo.xml`, which Komga, Kavita and Mihon's local source read too. The database is only an index.
+- **A reader laid out like Mihon's**: library with categories, updates, history, browse and global search,
+  right to left, left to right, vertical and webtoon reading.
+- **Speaks Suwayomi's API**, so clients made for Suwayomi keep working.
+- **Prepares raw volumes**: turns a folder of scanned volumes into per-chapter CBZs with JPEG XL pages, chapter
+  titles and boundaries reviewed before anything is written.
+- **JPEG XL and AVIF pages** everywhere: sent as they are to clients that read them, decoded on the server for the rest.
+
+## Building
+
+```sh
+(cd web && npm ci && npm run build)   # the web UI, embedded in the binary
+cargo build --release
+./target/release/tankobon serve --listen 127.0.0.1:4567 --data ./data
+```
+
+`sh tools/check.sh` runs every gate (format, clippy, tests, the web checks and build).
+
+## License
+
+AGPL-3.0-or-later.

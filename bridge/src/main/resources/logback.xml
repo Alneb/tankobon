@@ -1,0 +1,9 @@
+<!-- The sidecar logs to stderr only: stdout carries the replies to the server. -->
+<configuration>
+  <appender name="ERR" class="ch.qos.logback.core.ConsoleAppender">
+    <target>System.err</target>
+    <encoder><pattern>bridge %-5level %logger{20} - %msg%n</pattern></encoder>
+  </appender>
+  <root level="WARN"><appender-ref ref="ERR" /></root>
+  <logger name="tankobon" level="INFO" />
+</configuration>
