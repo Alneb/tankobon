@@ -109,6 +109,10 @@ pub struct Updater {
 }
 
 impl Updater {
+    pub(crate) fn is_running(&self) -> bool {
+        self.current().is_some()
+    }
+
     fn current(&self) -> Option<Arc<Run>> {
         self.running.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }

@@ -123,3 +123,18 @@ Guests read; they can change nothing.
 An expired, removed or unknown link answers 404 everywhere. Passwords are kept as argon2id hashes; the unlock cookie
 is an HMAC (key in `<data>/share-unlock.key`) over the token, the password hash and the time. A guest's reading stays
 in their browser.
+
+## Suwayomi's API
+
+For apps made for Suwayomi (`crates/tankobon-server/src/suwayomi.rs`). It covers what the clients tried so far ask for, not the
+whole schema; introspection shows what there is.
+
+- `POST /api/graphql`: queries `aboutServer`, `categories`, `category`, `sources`, `source`, `mangas`, `manga`, `chapters`,
+  `chapter`, `downloadStatus`; mutations `fetchSourceManga`, `fetchMangaAndChapters`, `updateManga` (library only),
+  `updateMangaCategories`, `updateChapter`, `updateChapters`, `fetchChapterPages`, `enqueueChapterDownload(s)`,
+  `dequeueChapterDownload(s)`, `startDownloader`, `stopDownloader`, `updateLibrary`.
+- `GET /api/v1/manga/{id}/thumbnail`, `/api/v1/manga/{id}/chapter/{sourceOrder}/page/{n}`, `/api/v1/chapter/{id}/download`,
+  `/api/v1/settings/about`.
+- 64-bit numbers are text. Source 0 is the library folder, category 0 ("Default") is having none, `sourceOrder` counts from 1.
+- Not there: subscriptions, `edges`, `filter` beyond `inLibrary` on chapters, meta values, settings, backups, extensions,
+  a source's own search filters.

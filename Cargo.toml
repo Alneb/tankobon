@@ -30,6 +30,14 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 unwrap_used = "warn"
 
+# Debug builds: line numbers in backtraces and nothing more, and none for dependencies. Most of a test run's time went
+# into writing and linking debug information.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 # Release builds: whole-program optimisation, one codegen unit, no symbols (a smaller, faster binary).
 [profile.release]
 lto = "fat"

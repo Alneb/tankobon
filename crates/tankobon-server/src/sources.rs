@@ -368,22 +368,43 @@ fn first() -> u32 {
     1
 }
 
-pub async fn browse(State(st): State<AppState>, Path(id): Path<i64>, Query(q): Query<Browse>) -> ApiResult<Json<Value>> {
-    let (s, r) = source(&st, id).await?;
-    let method = match q.kind.as_deref() {
-        Some("latest") if s.supports_latest => "latest",
-        Some("latest") => return Err(ApiError(StatusCode::NOT_IMPLEMENTED, format!("{} has no latest list", s.name))),
-        _ => "popular",
+/// What to ask a source for.
+pub(crate) enum Listing {
+    Popular,
+    Latest,
+    Search { query: String, filters: Option<Value> },
+}
+
+/// One page of what a source lists (from memory when it was asked a moment ago).
+pub(crate) async fn listing(st: &AppState, id: i64, kind: Listing, page: u32) -> ApiResult<MangaPage> {
+    let (s, r) = source(st, id).await?;
+    let mut params = json!({ "ext": r, "source": id, "page": page.max(1) });
+    let method = match kind {
+        Listing::Popular => "popular",
+        Listing::Latest if s.supports_latest => "latest",
+        Listing::Latest => return Err(ApiError(StatusCode::NOT_IMPLEMENTED, format!("{} has no latest list", s.name))),
+        Listing::Search { query, .. } if query.len() > 500 => {
+            return Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY, "The search is too long.".into()));
+        }
+        Listing::Search { query, filters } => {
+            params["query"] = json!(query);
+            params["filters"] = json!(filters);
+            "search"
+        }
     };
-    let params = json!({ "ext": r, "source": id, "page": q.page.max(1) });
-    let page = remembered(&st, method, params, answers::LISTS, false).await?;
+    let page = remembered(st, method, params, answers::LISTS, false).await?;
+    serde_json::from_value(page).map_err(internal)
+}
+
+pub async fn browse(State(st): State<AppState>, Path(id): Path<i64>, Query(q): Query<Browse>) -> ApiResult<Json<Value>> {
+    let kind = if q.kind.as_deref() == Some("latest") { Listing::Latest } else { Listing::Popular };
+    let page = listing(&st, id, kind, q.page).await?;
     with_store(&st, move |st| st.touch_source(id, now())).await?;
     marked(&st, id, page).await
 }
 
 /// A page of results with `library`: url → series id for the ones already in the library.
-async fn marked(st: &AppState, id: i64, page: Value) -> ApiResult<Json<Value>> {
-    let page = serde_json::from_value::<MangaPage>(page).map_err(internal)?;
+async fn marked(st: &AppState, id: i64, page: MangaPage) -> ApiResult<Json<Value>> {
     let urls: Vec<String> = page.mangas.iter().map(|m| m.url.clone()).collect();
     let library = with_store(st, move |s| s.library_urls(id, &urls.iter().map(String::as_str).collect::<Vec<_>>())).await?;
     Ok(Json(json!({ "mangas": page.mangas, "has_next_page": page.has_next_page, "library": library })))
@@ -404,12 +425,7 @@ pub struct Search {
 }
 
 pub async fn search(State(st): State<AppState>, Path(id): Path<i64>, Json(q): Json<Search>) -> ApiResult<Json<Value>> {
-    let (_, r) = source(&st, id).await?;
-    if q.query.len() > 500 {
-        return Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY, "The search is too long.".into()));
-    }
-    let params = json!({ "ext": r, "source": id, "page": q.page.max(1), "query": q.query, "filters": q.filters });
-    let page = remembered(&st, "search", params, answers::LISTS, false).await?;
+    let page = listing(&st, id, Listing::Search { query: q.query, filters: q.filters }, q.page).await?;
     if !q.global {
         with_store(&st, move |st| st.touch_source(id, now())).await?;
     }

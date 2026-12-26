@@ -307,15 +307,15 @@ async fn send_page(
 
 #[derive(Deserialize)]
 pub struct ProgressBody {
-    page: i64,
+    pub(crate) page: i64,
     #[serde(default)]
-    finished: bool,
+    pub(crate) finished: bool,
     /// Reading time since the last save.
     #[serde(default)]
-    seconds: i64,
+    pub(crate) seconds: i64,
     /// Keep the page, leave History alone.
     #[serde(default)]
-    incognito: bool,
+    pub(crate) incognito: bool,
 }
 
 pub async fn progress(State(st): State<AppState>, Path(id): Path<i64>, Json(p): Json<ProgressBody>) -> ApiResult<StatusCode> {
@@ -349,8 +349,8 @@ pub async fn clear_history(State(st): State<AppState>) -> ApiResult<StatusCode> 
 
 #[derive(Deserialize)]
 pub struct MarkRead {
-    ids: Vec<i64>,
-    read: bool,
+    pub(crate) ids: Vec<i64>,
+    pub(crate) read: bool,
 }
 
 pub async fn mark_read(State(st): State<AppState>, Json(m): Json<MarkRead>) -> ApiResult<Json<Value>> {

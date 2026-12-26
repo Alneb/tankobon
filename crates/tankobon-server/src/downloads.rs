@@ -91,6 +91,10 @@ impl Downloads {
         self.events.send(kind, &body);
     }
 
+    pub(crate) fn is_paused(&self) -> bool {
+        self.paused.load(Ordering::Relaxed)
+    }
+
     pub(crate) fn changed(&self) {
         self.send("queue");
         self.wake.notify_one();
@@ -327,19 +331,19 @@ async fn save_cover(st: &AppState, series_id: i64, dir: &str) {
 // ---- Handlers ---------------------------------------------------------------------------------------------------
 
 #[derive(Serialize)]
-struct Item {
+pub(crate) struct Item {
     #[serde(flatten)]
-    item: tankobon_store::QueueItem,
+    pub(crate) item: tankobon_store::QueueItem,
     /// Pages done and in all, while it downloads.
-    done: Option<usize>,
-    total: Option<usize>,
+    pub(crate) done: Option<usize>,
+    pub(crate) total: Option<usize>,
 }
 
-/// `GET /api/downloads`: the queue in order, what is downloading marked as such.
-pub async fn list(State(st): State<AppState>) -> ApiResult<Json<Value>> {
-    let items = with_store(&st, |s| s.queue()).await?;
+/// The queue in order, what is downloading marked as such.
+pub(crate) async fn items(st: &AppState) -> ApiResult<Vec<Item>> {
+    let items = with_store(st, |s| s.queue()).await?;
     let running: HashMap<i64, (usize, usize)> = st.downloads.progress().into_iter().map(|p| (p.chapter_id, (p.done, p.total))).collect();
-    let items: Vec<Item> = items
+    Ok(items
         .into_iter()
         .map(|mut item| {
             let p = running.get(&item.chapter_id).copied();
@@ -348,8 +352,12 @@ pub async fn list(State(st): State<AppState>) -> ApiResult<Json<Value>> {
             }
             Item { item, done: p.map(|p| p.0), total: p.map(|p| p.1) }
         })
-        .collect();
-    Ok(Json(json!({ "paused": st.downloads.paused.load(Ordering::Relaxed), "items": items })))
+        .collect())
+}
+
+/// `GET /api/downloads`.
+pub async fn list(State(st): State<AppState>) -> ApiResult<Json<Value>> {
+    Ok(Json(json!({ "paused": st.downloads.is_paused(), "items": items(&st).await? })))
 }
 
 #[derive(Deserialize)]
@@ -382,7 +390,7 @@ pub async fn enqueue(State(st): State<AppState>, Json(b): Json<Enqueue>) -> ApiR
 #[derive(Deserialize)]
 pub struct Dequeue {
     /// None: every chapter that failed.
-    chapters: Option<Vec<i64>>,
+    pub(crate) chapters: Option<Vec<i64>>,
 }
 
 /// `DELETE /api/downloads`: takes chapters out of the queue (stopping them if they are downloading).
@@ -420,7 +428,7 @@ pub async fn move_item(State(st): State<AppState>, Json(b): Json<Move>) -> ApiRe
 
 #[derive(Deserialize)]
 pub struct Pause {
-    paused: bool,
+    pub(crate) paused: bool,
 }
 
 /// `POST /api/downloads/pause`: pausing stops what is downloading at once (its pages are kept for later).

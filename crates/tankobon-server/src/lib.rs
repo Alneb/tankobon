@@ -18,6 +18,7 @@ pub mod events;
 mod online;
 pub mod shares;
 mod sources;
+pub mod suwayomi;
 pub mod updates;
 mod web;
 
@@ -194,6 +195,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/sources/{id}/series", post(sources::remote_series))
         .route("/api/sources/{id}/library", post(online::add))
         .route("/api/sources/{id}/thumb", get(sources::thumb))
+        .merge(suwayomi::routes())
         .fallback(web::serve)
         .with_state(state)
 }
@@ -207,13 +209,13 @@ mod tests {
     use std::io::Write;
     use tower::ServiceExt;
 
-    struct Fixture {
+    pub(crate) struct Fixture {
         _dir: tempfile::TempDir,
-        state: AppState,
+        pub(crate) state: AppState,
     }
 
     /// A library with one series of two CBZ chapters.
-    async fn fixture() -> Fixture {
+    pub(crate) async fn fixture() -> Fixture {
         let dir = tempfile::tempdir().expect("tempdir");
         let lib = dir.path().join("library");
         std::fs::create_dir_all(lib.join("Alpha")).expect("mkdir");
@@ -230,13 +232,13 @@ mod tests {
         Fixture { _dir: dir, state }
     }
 
-    async fn call(st: &AppState, req: Request<Body>) -> (StatusCode, Vec<u8>) {
+    pub(crate) async fn call(st: &AppState, req: Request<Body>) -> (StatusCode, Vec<u8>) {
         let r = router(st.clone()).oneshot(req).await.expect("response");
         let status = r.status();
         (status, r.into_body().collect().await.expect("body").to_bytes().to_vec())
     }
 
-    async fn get(st: &AppState, path: &str) -> (StatusCode, String) {
+    pub(crate) async fn get(st: &AppState, path: &str) -> (StatusCode, String) {
         let (s, b) = call(st, Request::get(path).body(Body::empty()).expect("request")).await;
         (s, String::from_utf8_lossy(&b).into_owned())
     }
@@ -245,7 +247,7 @@ mod tests {
         serde_json::from_str(b).expect("json")
     }
 
-    fn jb(b: &[u8]) -> serde_json::Value {
+    pub(crate) fn jb(b: &[u8]) -> serde_json::Value {
         serde_json::from_slice(b).expect("json")
     }
 
@@ -294,7 +296,7 @@ mod tests {
         assert_eq!(get(&f.state, "/api/series/999").await.0, StatusCode::NOT_FOUND);
     }
 
-    fn send(method: &str, path: &str, body: &str) -> Request<Body> {
+    pub(crate) fn send(method: &str, path: &str, body: &str) -> Request<Body> {
         Request::builder()
             .method(method)
             .uri(path)

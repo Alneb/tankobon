@@ -36,7 +36,7 @@ fn nonempty(s: &Option<String>) -> Option<String> {
 }
 
 /// A source's answer as index rows, with chapter numbers recognised from the whole list (Mihon's rules).
-fn into_store(m: &RemoteManga, chapters: &[RemoteChapter]) -> (RemoteSeriesIn, Vec<RemoteChapterIn>) {
+pub(crate) fn into_store(m: &RemoteManga, chapters: &[RemoteChapter]) -> (RemoteSeriesIn, Vec<RemoteChapterIn>) {
     let series = RemoteSeriesIn {
         url: m.url.clone(),
         title: m.title.trim().to_owned(),
