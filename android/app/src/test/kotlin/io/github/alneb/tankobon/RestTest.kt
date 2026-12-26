@@ -1,0 +1,135 @@
+package io.github.alneb.tankobon
+
+import android.view.KeyEvent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import io.github.alneb.tankobon.ui.Spot
+import io.github.alneb.tankobon.ui.Zoom
+import io.github.alneb.tankobon.ui.modeOf
+import io.github.alneb.tankobon.ui.pageColours
+import io.github.alneb.tankobon.ui.toRead
+import kotlinx.serialization.json.JsonArray
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class RestTest {
+  @Test fun `the server's answers are read`() {
+    val s = json.decodeFromString<Library>("""{"series":[{"id":21,"title":"T","source":"1998944621602463790","last_read_at":null,"next_chapter":3924,"unread":6,"more":1}]}""").series[0]
+    assertEquals("1998944621602463790", s.source)
+    assertEquals(3924L, s.nextChapter)
+    assertNull(s.lastReadAt)
+  }
+
+  @Test fun `settings go back as they came`() {
+    val text = json.encodeToString(UpdateSettings.serializer(), UpdateSettings(deleteAfterRead = null, downloadAhead = 3))
+    assertTrue(text, "\"download_ahead\":3" in text && "\"delete_after_read\":null" in text)
+  }
+
+  @Test fun `only changed filters are sent, by place`() {
+    fun list(t: String) = json.parseToJsonElement(t) as JsonArray
+    val was = list("""[{"type":"header","name":"h"},{"type":"select","state":0},{"type":"group","state":[{"type":"tristate","state":0},{"type":"tristate","state":0}]}]""")
+    val now = list("""[{"type":"header","name":"h"},{"type":"select","state":0},{"type":"group","state":[{"type":"tristate","state":0},{"type":"tristate","state":2}]}]""")
+    assertEquals("""[{"index":2,"state":[{"index":1,"state":2}]}]""", filterChanges(was, now).toString())
+    assertEquals("[]", filterChanges(was, was).toString())
+  }
+
+  @Test fun `a chapter read here stays read and its time adds up`() {
+    val then = Place(1, 5, read = true, seconds = 20, at = 1).then(Place(1, 2, seconds = 10, at = 2))
+    assertEquals(Place(1, 2, read = true, seconds = 30, at = 2), then)
+  }
+
+  @Test fun `an old place gives way to a newer one elsewhere, a finished chapter does not`() {
+    val server = Chapter(1, "c", lastReadAt = 100)
+    assertFalse(Place(1, 3, at = 50).stillCounts(server))
+    assertTrue(Place(1, 3, at = 150).stillCounts(server))
+    assertTrue(Place(1, 3, read = true, at = 50).stillCounts(server))
+  }
+
+  @Test fun `reading goes on where it was`() {
+    fun c(id: Long, read: Boolean, last: Long? = null) = Chapter(id, "c", read = read, lastReadAt = last)
+    assertEquals(3L, toRead(listOf(c(1, false), c(2, true, 9), c(3, false)))?.id)
+    assertEquals(2L, toRead(listOf(c(1, true, 5), c(2, false, 9), c(3, false)))?.id)
+    assertNull(toRead(listOf(c(1, true, 5))))
+  }
+
+  @Test fun `an address is made whole`() {
+    assertEquals("https://manga.example.org", serverAt(" manga.example.org/ "))
+    assertEquals("http://10.0.0.2:4567", serverAt("http://10.0.0.2:4567"))
+    assertEquals("https://example.org/manga", serverAt("example.org/manga/?x=1#y"))
+    assertNull(serverAt("not an address"))
+    assertNull(serverAt(""))
+  }
+
+  @Test fun `releases and their checksums are found`() {
+    assertEquals(12, buildAt("https://github.com/x/y/releases/tag/android-12"))
+    assertNull(buildAt("https://github.com/x/y/releases/tag/1.0"))
+    assertEquals("ab", sumOf("cd  other.apk\nab  tankobon.apk\n", "tankobon.apk"))
+  }
+
+  @Test fun `only new unread chapters are told of`() {
+    fun e(id: Long, at: Long, read: Boolean = false) = Event(id, "c$id", 1, "S", at, read = read)
+    assertEquals(listOf(3L), arrived(listOf(e(1, 5), e(2, 12, true), e(3, 11)), 10)["S"]?.map { it.chapterId })
+  }
+
+  @Test fun `calm refreshes keep their distance`() {
+    val pace = Pace(5_000)
+    assertTrue(pace.may(100))
+    assertFalse(pace.may(5_000))
+    assertTrue(pace.may(5_100))
+    pace.now(9_000)
+    assertFalse(pace.may(11_000))
+    assertEquals(listOf(3, 6), (1..7).filter { refreshes(it, 3) })
+    assertFalse(refreshes(4, 0))
+  }
+
+  @Test fun `keys turn pages, the volume only when wanted`() {
+    assertEquals(1, way(KeyEvent.KEYCODE_PAGE_DOWN, false))
+    assertEquals(0, way(KeyEvent.KEYCODE_VOLUME_DOWN, false))
+    assertEquals(-1, way(KeyEvent.KEYCODE_VOLUME_UP, true))
+  }
+
+  @Test fun `a tall page is stepped through before it turns`() {
+    val z = Zoom()
+    z.lay(Size(100f, 100f), 0.5f, fitWidth = true)
+    assertEquals(0f, z.rect.first.y, 0.01f)
+    assertTrue(z.step(1))
+    assertTrue(z.step(1))
+    assertEquals(-100f, z.rect.first.y, 0.01f)
+    assertFalse(z.step(1))
+    // A page that fits does not move, and one drawn larger does.
+    val fits = Zoom().apply { lay(Size(100f, 100f), 0.5f, fitWidth = false) }
+    assertFalse(fits.step(1))
+    assertFalse(fits.moves(0f, 5f))
+    fits.pinch(3f, Offset(50f, 50f))
+    assertTrue(fits.moves(0f, 5f))
+  }
+
+  @Test fun `colours change only when asked`() {
+    assertNull(pageColours(ReaderPrefs()))
+    val m = pageColours(ReaderPrefs(invert = true))!!
+    assertEquals(255f, m[0, 4], 0.01f)
+    // More contrast leaves the middle where it is.
+    val c = pageColours(ReaderPrefs(contrast = 150))!!
+    assertEquals(127.5f, (c[0, 0] + c[0, 1] + c[0, 2]) * 127.5f + c[0, 4], 0.1f)
+  }
+
+  @Test fun `a series' mode is read, whatever is there`() {
+    assertEquals("webtoon", modeOf("""{"mode":"webtoon"}"""))
+    assertNull(modeOf("""{"mode":"sideways"}"""))
+    assertNull(modeOf(null))
+  }
+
+  @Test fun `where the person was is kept as text and back`() {
+    val at: Spot = Spot.Remote("123", Manga("/x", "X"), 5)
+    assertEquals(at, json.decodeFromString(Spot.serializer(), json.encodeToString(Spot.serializer(), at)))
+  }
+
+  @Test fun `pages are asked in few widths`() {
+    assertEquals(1200, pageWidth(1080))
+    assertEquals(2400, pageWidth(5000))
+    assertEquals(200, pageWidth(0))
+  }
+}

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="app_name">tankobon</string>
+  <color name="page">#ffffff</color>
+  <color name="icon">#2b4c7e</color>
+  <style name="Tankobon" parent="android:Theme.Material.Light.NoActionBar">
+    <item name="android:windowBackground">@color/page</item>
+    <item name="android:windowSplashScreenBackground">@color/icon</item>
+  </style>
+</resources>

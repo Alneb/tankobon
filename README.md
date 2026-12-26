@@ -10,6 +10,7 @@ A self-hosted manga server with its own web reader, written in Rust.
   too. The database is only an index.
 - **Online sources** through Tachiyomi/Mihon extensions, with library updates and downloads. You choose the extension
   repository; none is built in.
+- **Has an Android app**, for phones and e-ink readers alike, that also reads offline ([Android](docs/ANDROID.md)).
 - **Works with apps made for Suwayomi**, whose API it speaks, and [imports Suwayomi's and Mihon's backups](docs/IMPORT.md).
 - **Prepares raw volumes**: finds the chapters, looks up their titles and packs each as a CBZ of JPEG XL pages, after you have
   reviewed the plan ([Prepare](docs/PREPARE.md)).

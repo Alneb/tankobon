@@ -1,8 +1,11 @@
 name: CI
 
+# The Android app has its own (android.yml), and a new image of the server for it would be the same one.
 on:
   push:
+    paths-ignore: ["android/**", ".github/workflows/android.yml"]
   pull_request:
+    paths-ignore: ["android/**", ".github/workflows/android.yml"]
 
 permissions:
   contents: read

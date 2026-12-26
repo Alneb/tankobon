@@ -4,6 +4,7 @@
 - [Installing](INSTALL.md): the container, its folders and its settings
 - [Signing in](AUTH.md): who may do what, behind a proxy
 - [Coming from Suwayomi or Mihon](IMPORT.md): importing a backup
+- [The Android app](ANDROID.md): phones and e-ink readers
 - [Prepare](PREPARE.md): raw volumes into chapters
 - [The library on disk](LAYOUT.md): folder and file names
 
