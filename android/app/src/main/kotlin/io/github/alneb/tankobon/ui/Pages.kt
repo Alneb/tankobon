@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -43,11 +44,16 @@ class PageStore(
   /** Width over height of the pages seen so far; it stays when the page itself is let go. */
   val shapes = mutableStateMapOf<Int, Float>()
 
+  /** Every page whole, also where margins are cut: notes lie on the whole page. */
+  var whole = false
+    private set
+  var noted: (Int) -> Boolean = { false }
+
   private val loader = SingletonImageLoader.get(context)
 
   private fun request(chapter: Long, n: Int): ImageRequest {
     val file = app.offline.page(chapter, n)
-    val data = file ?: app.net.url("/api/chapters/$chapter/pages/$n?w=${pageWidth(width)}${if (crop) "&crop=1" else ""}")
+    val data = file ?: app.net.url("/api/chapters/$chapter/pages/$n?w=${pageWidth(width)}${if (crop && !whole && !noted(n)) "&crop=1" else ""}")
     val b = ImageRequest.Builder(context).data(data)
       // A strip's page can be taller than the graphics chip takes in one piece.
       .allowHardware(!strip)
@@ -69,6 +75,12 @@ class PageStore(
         is ErrorResult -> PageState.Failed
       }
     }
+  }
+
+  fun showWhole(yes: Boolean) {
+    if (whole == yes) return
+    whole = yes
+    if (crop) pages.keys.toList().forEach(::again)
   }
 
   fun again(n: Int) {
@@ -105,8 +117,8 @@ class Zoom {
     private set
   var y by mutableFloatStateOf(0f)
     private set
-  private var view = Size.Zero
-  private var content = Size.Zero
+  private var view by mutableStateOf(Size.Zero)
+  private var content by mutableStateOf(Size.Zero)
 
   private val maxX get() = ((content.width * scale - view.width) / 2).coerceAtLeast(0f)
   private val maxY get() = ((content.height * scale - view.height) / 2).coerceAtLeast(0f)

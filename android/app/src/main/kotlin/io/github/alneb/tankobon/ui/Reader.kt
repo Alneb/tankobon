@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -48,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -57,7 +59,12 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
@@ -69,6 +76,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.toSize
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -138,11 +146,11 @@ fun ReaderScreen(nav: Nav, spot: Spot.Read) {
     Column { Bar(chapter.name, nav::back); Empty("This chapter has no pages.") }
     return
   }
-  key(spot.chapter) { Reader(nav, page, chapter, count, spot.end) { series.value = it } }
+  key(spot.chapter) { Reader(nav, page, chapter, count, spot) { series.value = it } }
 }
 
 @Composable
-private fun Reader(nav: Nav, page: SeriesPage, chapter: Chapter, count: Int, fromEnd: Boolean, changed: (SeriesPage) -> Unit) {
+private fun Reader(nav: Nav, page: SeriesPage, chapter: Chapter, count: Int, spot: Spot.Read, changed: (SeriesPage) -> Unit) {
   val app = app
   val view = LocalView.current
   val context = LocalContext.current
@@ -150,7 +158,7 @@ private fun Reader(nav: Nav, page: SeriesPage, chapter: Chapter, count: Int, fro
   val scope = rememberCoroutineScope()
   val prefs = app.prefs.reader
   val known = remember { chapter.at(app.reading.places.value[chapter.id]) }
-  val start = remember { if (fromEnd) count - 1 else if (known.read) 0 else known.lastPage.coerceIn(0, count - 1) }
+  val start = remember { spot.page?.coerceIn(0, count - 1) ?: if (spot.end) count - 1 else if (known.read) 0 else known.lastPage.coerceIn(0, count - 1) }
   var at by rememberSaveable { mutableIntStateOf(start) }
   var atEnd by rememberSaveable { mutableStateOf(false) }
   var bars by rememberSaveable { mutableStateOf(false) }
@@ -160,6 +168,7 @@ private fun Reader(nav: Nav, page: SeriesPage, chapter: Chapter, count: Int, fro
   val mode = own ?: guessed ?: prefs.mode
   val strip = mode == "webtoon" || mode == "gaps"
   val turner = remember { Turner() }
+  val desk = remember { Desk(app, page, chapter, view) }
 
   val order = remember(page) { page.chapters.shown(ChapterView.of(page.series.chapterView).copy(unread = 0, downloaded = 0, bookmarked = 0), keep = chapter.id, ordered = false) }
   val next = remember(order) { order.neighbour(chapter.id, 1) }
@@ -177,6 +186,8 @@ private fun Reader(nav: Nav, page: SeriesPage, chapter: Chapter, count: Int, fro
   }
   fun save() {
     count()
+    // Only a note was looked at: the place in the chapter stays.
+    if (spot.page == at && saved[0] == -1) return
     val read = at >= count - 1 || atEnd
     if (saved[0] == at && (saved[1] == 1) == read && seconds < 5) return
     saved[0] = at
@@ -220,6 +231,8 @@ private fun Reader(nav: Nav, page: SeriesPage, chapter: Chapter, count: Int, fro
     onDispose { main?.keys = null }
   }
   BackCloses(bars) { bars = false }
+  BackCloses(desk.on) { desk.on = false }
+  QuickLine(desk)
 
   val ground = when (prefs.ground) {
     "white" -> Color.White
@@ -235,6 +248,8 @@ private fun Reader(nav: Nav, page: SeriesPage, chapter: Chapter, count: Int, fro
     BoxWithConstraints(Modifier.fillMaxSize().background(ground)) {
       val (w, h) = constraints.maxWidth to constraints.maxHeight
       val store = remember(chapter.id, w, h, prefs.crop, strip) { PageStore(app, context, scope, chapter.id, count, w, h, prefs.crop, strip) }
+      store.noted = { it in desk.pages }
+      LaunchedEffect(store, desk.on) { store.showWhole(desk.on) }
       LaunchedEffect(store, at) {
         store.near(at)
         if (next != null && at >= count - 3 && next.id !in app.offline.here.value) {
@@ -251,6 +266,8 @@ private fun Reader(nav: Nav, page: SeriesPage, chapter: Chapter, count: Int, fro
           bars = false
           return false
         }
+        // The hand that writes touches too: only a swipe turns now.
+        if (desk.on) return false
         val layout = if (prefs.taps != "auto") prefs.taps else if (strip || mode == "vertical") "l" else "rl"
         when (tapAt(layout, where.x / w, where.y / h, prefs.mirror)) {
           Tap.NEXT -> turner.turn(1)
@@ -278,12 +295,12 @@ private fun Reader(nav: Nav, page: SeriesPage, chapter: Chapter, count: Int, fro
       val menu = { bars = true }
 
       if (strip) {
-        Strip(store, at, mode == "gaps", prefs, filter, ink, turner, ::tapped, menu, back, forward, end) { n, e -> at = n; atEnd = e }
+        Strip(store, desk, at, mode == "gaps", prefs, filter, ink, turner, ::tapped, menu, back, forward, end) { n, e -> at = n; atEnd = e }
       } else {
         val spread = mode != "vertical" && (prefs.spread == "on" || (prefs.spread == "auto" && w > h))
         val wide = store.shapes.filterValues { it > 1f }.keys.toSet()
         val all = remember(count, wide, spread, prefs.coverAlone, prefs.split) { leaves(count, wide, spread, prefs.coverAlone, prefs.split) }
-        Paged(store, all, at, mode, prefs, filter, ink, turner, ::tapped, menu, back, forward, end) { n, e -> at = n; atEnd = e }
+        Paged(store, desk, all, at, mode, prefs, filter, ink, turner, ::tapped, menu, back, forward, end) { n, e -> at = n; atEnd = e }
       }
 
       if (prefs.number && !bars) {
@@ -292,9 +309,11 @@ private fun Reader(nav: Nav, page: SeriesPage, chapter: Chapter, count: Int, fro
           color = ink, fontFamily = Mono, fontSize = 11.sp,
         )
       }
+      if (desk.on) DeskBar(desk, at, Modifier.align(Alignment.TopCenter))
       if (bars) {
         Column(Modifier.align(Alignment.TopCenter)) {
           Bar(page.series.title, nav::back, chapter.name) {
+            PicButton(Pic.PEN, "Write on the page") { bars = false; desk.on = true }
             if (!app.prefs.guest) {
               PicButton(Pic.BOOKMARK, if (chapter.bookmarked) "Remove the bookmark" else "Bookmark", on = chapter.bookmarked) {
                 val on = !chapter.bookmarked
@@ -340,14 +359,13 @@ private fun PageSlider(at: Int, count: Int, fromRight: Boolean, modifier: Modifi
   if (Eink.on) {
     // Steps in place of a slider, which would be drawn for every move of the finger.
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-      val steps = listOf(-10, -1, 1, 10)
+      // The long steps only where there is room for them.
+      val steps = if (LocalConfiguration.current.screenWidthDp >= 560) listOf(-10, -1, 1, 10) else listOf(-1, 1)
       fun step(by: Int) = @Composable { Push(if (by > 0) "+$by" else "−${-by}") { go((at + by).coerceIn(0, count - 1)) } }
       val sides = if (fromRight) steps.reversed() else steps
-      step(sides[0])()
-      step(sides[1])()
+      sides.take(sides.size / 2).forEach { step(it)() }
       Text("${at + 1} / $count", color = colours.ink, fontFamily = Mono, fontSize = 14.sp)
-      step(sides[2])()
-      step(sides[3])()
+      sides.drop(sides.size / 2).forEach { step(it)() }
     }
   } else if (count > 1) {
     var held by remember(at) { mutableFloatStateOf(at.toFloat()) }
@@ -387,10 +405,13 @@ private fun Modifier.fingers(key: Any?, zoom: Zoom?, tap: (Offset) -> Unit, swip
     var two = false
     var mine = false
     var last = down.position
+    var taken = down.isConsumed
     var time = down.uptimeMillis
     while (true) {
       val e = awaitPointerEvent()
       time = e.changes[0].uptimeMillis
+      // By the pen.
+      if (e.changes.any { it.isConsumed }) taken = true
       if (e.changes.count { it.pressed } >= 2) {
         two = true
         if (zoom != null) {
@@ -406,7 +427,7 @@ private fun Modifier.fingers(key: Any?, zoom: Zoom?, tap: (Offset) -> Unit, swip
           moved = true
           mine = two || zoom?.moves(way.x, way.y) == true
         }
-        if (moved && mine && zoom != null) {
+        if (moved && mine && !taken && zoom != null) {
           val d = c.position - c.previousPosition
           zoom.pan(d.x, d.y)
           c.consume()
@@ -416,16 +437,16 @@ private fun Modifier.fingers(key: Any?, zoom: Zoom?, tap: (Offset) -> Unit, swip
       if (e.changes.none { it.pressed }) break
     }
     when {
-      two || mine -> Unit
+      two || mine || taken -> Unit
       moved -> swipe(last - down.position)
-      time - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis && !down.isConsumed -> tap(down.position)
+      time - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis -> tap(down.position)
     }
   }
 }
 
 @Composable
 private fun Paged(
-  store: PageStore, all: List<Leaf>, at: Int, mode: String, prefs: ReaderPrefs, filter: ColorFilter?, ink: Color, turner: Turner,
+  store: PageStore, desk: Desk, all: List<Leaf>, at: Int, mode: String, prefs: ReaderPrefs, filter: ColorFilter?, ink: Color, turner: Turner,
   tapped: (Offset) -> Boolean, menu: () -> Unit, back: () -> Unit, forward: () -> Unit, end: @Composable () -> Unit, seen: (Int, Boolean) -> Unit,
 ) {
   val scope = rememberCoroutineScope()
@@ -487,7 +508,7 @@ private fun Paged(
       // On e-ink a page is there at once instead of sliding in. Else the pager slides, and only the last one goes on.
       if (far && Eink.on) turn(if (along > 0) 1 else -1) else if (far && leaf == null && along > 0) forward()
     }
-    Box(fingers) { if (leaf == null) end() else LeafView(store, leaf, zoom, mode == "rtl", prefs, filter, ink) }
+    Box(fingers) { if (leaf == null) end() else LeafView(store, desk, leaf, i == pager.settledPage, zoom, mode == "rtl", prefs, filter, ink) }
   }
   if (mode == "vertical") {
     VerticalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, userScrollEnabled = !Eink.on) { content(it) }
@@ -507,7 +528,7 @@ private fun Refreshes(pager: PagerState, every: Int, ready: (Int) -> Boolean) {
 }
 
 @Composable
-private fun LeafView(store: PageStore, leaf: Leaf, zoom: Zoom, rtl: Boolean, prefs: ReaderPrefs, filter: ColorFilter?, ink: Color) {
+private fun LeafView(store: PageStore, desk: Desk, leaf: Leaf, current: Boolean, zoom: Zoom, rtl: Boolean, prefs: ReaderPrefs, filter: ColorFilter?, ink: Color) {
   LaunchedEffect(store, leaf) { leaf.pages.forEach(store::want) }
   val states = leaf.pages.map { store.pages[it] }
   val failed = leaf.pages.filter { store.pages[it] is PageState.Failed }
@@ -515,7 +536,23 @@ private fun LeafView(store: PageStore, leaf: Leaf, zoom: Zoom, rtl: Boolean, pre
   val images = states.map { (it as? PageState.Ready)?.image ?: return Waiting(colour = ink) }
   val half = leaf.half
   val shape = images.sumOf { it.width.toDouble() / it.height }.toFloat() / if (half != null) 2 else 1
-  Canvas(Modifier.fillMaxSize().semantics { contentDescription = "Page " + leaf.pages.joinToString(" and ") { "${it + 1}" } }) {
+  val shapes = images.map { it.width.toFloat() / it.height }
+  fun where() = zoom.rect.let { (from, all) -> onScreen(leaf, shapes, from, all, rtl) }
+  var place by remember { mutableStateOf<Rect?>(null) }
+  if (current && desk.on) {
+    LaunchedEffect(leaf, images) {
+      snapshotFlow { place to where() }.collect { (box, pages) ->
+        val all = pages.map { Rect(it.at, it.size) }
+        desk.pageWidth = pages[0].size.width
+        desk.area = box?.let { b ->
+          Rect(all.minOf { it.left }, all.minOf { it.top }, all.maxOf { it.right }, all.maxOf { it.bottom }).translate(b.topLeft).intersect(b)
+        }
+      }
+    }
+  }
+  // Under its bar while it is written on.
+  val room = Modifier.fillMaxSize().padding(top = if (desk.on) DESK_BAR else 0.dp)
+  Canvas(room.written(desk, ::where).onGloballyPositioned { place = it.boundsInRoot() }.semantics { contentDescription = "Page " + leaf.pages.joinToString(" and ") { "${it + 1}" } }) {
     zoom.lay(size, shape, prefs.fit == "width")
     val (from, all) = zoom.rect
     if (half != null) {
@@ -532,6 +569,7 @@ private fun LeafView(store: PageStore, leaf: Leaf, zoom: Zoom, rtl: Boolean, pre
       }
     }
   }
+  Ink(desk, leaf.pages, room) { where() }
 }
 
 private fun DrawScope.piece(image: ImageBitmap, from: IntOffset, part: IntSize, to: Offset, size: Size, filter: ColorFilter?) = drawImage(
@@ -547,7 +585,7 @@ private fun PageFailed(ink: Color, again: () -> Unit) = Column(Modifier.fillMaxS
 
 @Composable
 private fun Strip(
-  store: PageStore, at: Int, gaps: Boolean, prefs: ReaderPrefs, filter: ColorFilter?, ink: Color, turner: Turner,
+  store: PageStore, desk: Desk, at: Int, gaps: Boolean, prefs: ReaderPrefs, filter: ColorFilter?, ink: Color, turner: Turner,
   tapped: (Offset) -> Boolean, menu: () -> Unit, back: () -> Unit, forward: () -> Unit, end: @Composable () -> Unit, seen: (Int, Boolean) -> Unit,
 ) {
   val scope = rememberCoroutineScope()
@@ -579,6 +617,7 @@ private fun Strip(
     var moved = false
     snapshotFlow { list.isScrollInProgress }.collect {
       if (moved || it) Eink.moving(view, it)
+      desk.moving = it
       moved = true
     }
   }
@@ -600,8 +639,15 @@ private fun Strip(
     }.fingers(Unit, null, { where -> if (tapped(where)) menu() }, {}),
   ) {
     val high = maxHeight
+    val (wide, tall) = constraints.maxWidth to constraints.maxHeight
+    val bar = with(LocalDensity.current) { DESK_BAR.toPx() }
+    LaunchedEffect(desk.on, wide, tall, scale) {
+      desk.pageWidth = wide * scale * (1 - 2 * side)
+      desk.area = Rect(0f, bar, wide.toFloat(), tall.toFloat())
+    }
     LazyColumn(
       Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale; translationX = x }, list,
+      contentPadding = PaddingValues(top = if (desk.on) DESK_BAR else 0.dp),
       verticalArrangement = Arrangement.spacedBy(if (gaps) 12.dp else 0.dp), flingBehavior = calmFling(),
     ) {
       items(store.count) { n ->
@@ -609,8 +655,12 @@ private fun Strip(
         val shape = store.shapes[n] ?: 0.7f
         Box(Modifier.fillMaxWidth().padding(horizontal = (this@BoxWithConstraints.maxWidth * side)).aspectRatio(shape)) {
           when (val p = store.pages[n]) {
-            is PageState.Ready -> Canvas(Modifier.fillMaxSize().semantics { contentDescription = "Page ${n + 1}" }) {
-              piece(p.image, IntOffset.Zero, IntSize(p.image.width, p.image.height), Offset.Zero, Size(size.width, kotlin.math.ceil(size.height)), filter)
+            is PageState.Ready -> {
+              var size by remember { mutableStateOf(Size.Zero) }
+              Canvas(Modifier.fillMaxSize().onSizeChanged { size = it.toSize() }.written(desk) { listOf(OnScreen(n, Offset.Zero, size)) }.semantics { contentDescription = "Page ${n + 1}" }) {
+              piece(p.image, IntOffset.Zero, IntSize(p.image.width, p.image.height), Offset.Zero, Size(this.size.width, kotlin.math.ceil(this.size.height)), filter)
+              }
+              Ink(desk, listOf(n), Modifier.fillMaxSize()) { listOf(OnScreen(n, Offset.Zero, this.size)) }
             }
             is PageState.Failed -> PageFailed(ink) { store.again(n) }
             else -> Waiting(colour = ink)

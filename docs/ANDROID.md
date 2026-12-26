@@ -47,6 +47,19 @@ Then (`Eink.kt`):
 The refreshes use BOOX's own framework by reflection. On other e-ink tablets the look is the same and the device
 refreshes as it does by itself.
 
+## Notes on pages
+
+In the reader, the pen in the upper bar starts writing on the pages, on any device. A pen writes, its other end or its
+button erases, and a finger still turns pages with a swipe; where no pen was seen, a finger writes. *More › Notes* lists
+every page with something written on it.
+
+On a BOOX the line under the pen is drawn by the screen itself (`QuickInk.kt`), as in its own notes app, and the app's
+lasting copy follows when the pen rests. That needs the app on the BOOX's list, which *Settings* offers to ask for;
+without it the app draws the line, a little later.
+
+Notes are kept on the device only (`Notes.kt`: a file for each chapter, points as parts of the page's width and height).
+Leaving the server or removing the app takes them away.
+
 ## Pictures
 
 Pages come as the server has them. JPEG, PNG, WebP and GIF are shown by Android. JPEG XL, which Android cannot show, is

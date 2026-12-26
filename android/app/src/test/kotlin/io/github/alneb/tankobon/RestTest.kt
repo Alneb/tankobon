@@ -6,6 +6,7 @@ import androidx.compose.ui.geometry.Size
 import io.github.alneb.tankobon.ui.Spot
 import io.github.alneb.tankobon.ui.Zoom
 import io.github.alneb.tankobon.ui.modeOf
+import io.github.alneb.tankobon.ui.onScreen
 import io.github.alneb.tankobon.ui.pageColours
 import io.github.alneb.tankobon.ui.sharedDomain
 import io.github.alneb.tankobon.ui.toRead
@@ -141,6 +142,27 @@ class RestTest {
     assertTrue(of(0, 0, 0, 0x0c, 0x4a, 0x58, 0x4c, 0x20, 0x0d))
     assertFalse(of(0xff, 0xd8, 0xff))
     assertFalse(of(0xff))
+  }
+
+  @Test fun `an eraser takes the line it touches`() {
+    val line = Stroke(0, 100, intArrayOf(1000, 1000, 9000, 1000))
+    assertTrue(line.touched(500f, 105f, 5f, 1000f, 1000f))
+    assertFalse(line.touched(500f, 130f, 5f, 1000f, 1000f))
+    assertFalse(line.touched(50f, 100f, 5f, 1000f, 1000f))
+    assertTrue(Stroke(0, 100, intArrayOf(5000, 5000)).touched(500f, 505f, 5f, 1000f, 1000f))
+    val note = ChapterNotes(1, "A", "B", 5, mapOf(3 to listOf(line)))
+    val back = json.decodeFromString<ChapterNotes>(json.encodeToString(note))
+    assertEquals(listOf(1000, 1000, 9000, 1000), back.pages[3]!![0].points.toList())
+  }
+
+  @Test fun `a note lies on the whole page, also where half of it is seen`() {
+    val at = Offset(10f, 0f)
+    val two = onScreen(Leaf(listOf(4, 5)), listOf(0.5f, 0.5f), at, Size(100f, 100f), rtl = true)
+    assertEquals(listOf(5 to 10f, 4 to 60f), two.map { it.page to it.at.x })
+    // The first half from right to left is the right one: the page begins further left.
+    val half = onScreen(Leaf(listOf(4), 0), listOf(2f), at, Size(100f, 100f), rtl = true).single()
+    assertEquals(Offset(-90f, 0f) to Size(200f, 100f), half.at to half.size)
+    assertEquals(5000 to 5000, half.x(Offset(10f, 50f)) to half.y(Offset(10f, 50f)))
   }
 
   @Test fun `an AVIF picture is known by its first bytes`() {

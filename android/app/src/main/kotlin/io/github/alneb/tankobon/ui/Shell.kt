@@ -58,13 +58,14 @@ enum class Home(val says: String, val pic: Pic) {
 sealed interface Spot {
   @Serializable data class At(val home: Home) : Spot
   @Serializable data class Series(val id: Long) : Spot
-  /** `end`: from its last page, coming back from the next chapter. */
-  @Serializable data class Read(val series: Long, val chapter: Long, val end: Boolean = false) : Spot
+  /** `end`: from its last page, coming back from the next chapter. `page`: to look at that one. */
+  @Serializable data class Read(val series: Long, val chapter: Long, val end: Boolean = false, val page: Int? = null) : Spot
   @Serializable data class Source(val id: String, val name: String, val latest: Boolean = false) : Spot
   /** `move`: a series looked for elsewhere, to move it there. */
   @Serializable data class Search(val query: String = "", val move: Long? = null) : Spot
   @Serializable data class Remote(val source: String, val manga: Manga, val move: Long? = null) : Spot
   @Serializable data object Chapters : Spot
+  @Serializable data object Notes : Spot
   @Serializable data object Extensions : Spot
   @Serializable data object Categories : Spot
   @Serializable data object Shares : Spot
@@ -213,6 +214,7 @@ private fun Screen(nav: Nav, place: Spot) = when (place) {
   is Spot.Search -> SearchScreen(nav, place)
   is Spot.Remote -> RemoteScreen(nav, place)
   Spot.Chapters -> ChaptersScreen(nav)
+  Spot.Notes -> NotesScreen(nav)
   Spot.Extensions -> ExtensionsScreen(nav)
   Spot.Categories -> CategoriesScreen(nav)
   Spot.Shares -> SharesScreen(nav)

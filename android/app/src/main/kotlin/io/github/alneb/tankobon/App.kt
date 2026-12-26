@@ -38,6 +38,7 @@ class App : Application(), SingletonImageLoader.Factory {
   val net by lazy { Net(this, prefs) }
   val reading by lazy { Reading(this, net, prefs) }
   val offline by lazy { Offline(this, net, prefs) }
+  val notes by lazy { Notes(this) }
   val updates by lazy { AppUpdate(this) }
 
   /** Work that outlives a screen: the last place read, a chapter wanted. */
@@ -49,7 +50,7 @@ class App : Application(), SingletonImageLoader.Factory {
   /** Goes up when something changed that screens show. */
   val changes = MutableStateFlow(0)
 
-  /** The chapters kept here are known. */
+  /** The chapters kept here and the notes are known. */
   val loaded = CompletableDeferred<Unit>()
 
   override fun onCreate() {
@@ -60,6 +61,7 @@ class App : Application(), SingletonImageLoader.Factory {
     notices.createNotificationChannel(NotificationChannel(NEW, "New chapters", NotificationManager.IMPORTANCE_DEFAULT))
     notices.createNotificationChannel(NotificationChannel(FETCHING, "Chapters coming to this device", NotificationManager.IMPORTANCE_LOW))
     scope.launch {
+      notes.load()
       offline.load()
       loaded.complete(Unit)
     }
@@ -86,6 +88,7 @@ class App : Application(), SingletonImageLoader.Factory {
   suspend fun leave() {
     offline.dropAll()
     reading.forget()
+    notes.forget()
     net.forget()
     SingletonImageLoader.get(this).run {
       memoryCache?.clear()

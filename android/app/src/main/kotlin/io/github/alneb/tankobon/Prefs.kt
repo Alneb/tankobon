@@ -37,6 +37,11 @@ data class ReaderPrefs(
   /** Percent: a colour e-ink screen is pale, a grey one flat. */
   val contrast: Int = 100,
   val colour: Int = 100,
+  val penColour: Int? = null,
+  /** In ten-thousandths of a page's width. */
+  val penWidth: Int = 40,
+  /** `null`: as long as no pen was seen. */
+  val fingerWrites: Boolean? = null,
 )
 
 @Serializable
