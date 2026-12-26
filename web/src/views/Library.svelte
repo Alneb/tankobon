@@ -1,11 +1,13 @@
 <script>
   // Library: every series you keep, on category tabs, as covers or a list. Filters, sort and display live in one
   // panel (Mihon's library sheet). Right-click or long-press a series (or use Select) to act on several at once.
+  import PageHead from "../lib/PageHead.svelte";
   import { SvelteSet } from "svelte/reactivity";
-  import { api, coverUrl } from "../lib/api.js";
+  import { api, coverUrl, recall } from "../lib/api.js";
   import { navigate } from "../lib/router.svelte.js";
   import Icon from "../lib/Icon.svelte";
   import { viewer } from "../lib/base.js";
+  import Cover from "../lib/Cover.svelte";
   import Sheet from "../lib/Sheet.svelte";
   import CategoryPicker from "../lib/CategoryPicker.svelte";
 
@@ -54,6 +56,7 @@
     filters: saved.filters && typeof saved.filters === "object" ? saved.filters : {},
     badges: { unread: true, downloaded: false, local: false, ...saved.badges },
     continueButton: saved.continueButton ?? true,
+    shelf: saved.shelf ?? true,
     tabCounts: saved.tabCounts ?? true,
     /** @type {number|null} */
     tab: typeof saved.tab === "number" ? saved.tab : null,
@@ -61,9 +64,9 @@
   $effect(() => localStorage.setItem(KEY, JSON.stringify(prefs)));
 
   /** @type {Item[]|null} */
-  let items = $state(null);
+  let items = $state(recall("library")?.series ?? null);
   /** @type {Cat[]} */
-  let cats = $state([]);
+  let cats = $state(recall("categories")?.categories ?? []);
   let error = $state("");
   let q = $state("");
   let searching = $state(false);
@@ -86,6 +89,13 @@
     }
   }
   load();
+
+  // Continue reading: the series read last, each opening where you are. An account that only reads has no History.
+  /** @type {{ series_id: number, series: string, chapter: string, chapter_id: number, resume: number|null, read: boolean, last_page: number, page_count: number|null }[]} */
+  let recent = $state(recall("history")?.chapters ?? []);
+  if (!viewer.readonly) api.history().then((r) => (recent = r.chapters)).catch(() => {});
+  const reading = $derived(recent.filter((r) => r.resume != null).slice(0, 12));
+  const shelf = $derived(prefs.shelf && reading.length > 0 && !q && !activeFilters && !selecting);
 
   async function update() {
     updating = true;
@@ -242,20 +252,21 @@
   }
 
   /** @param {Item} i */
-  const meta = (i) => (i.chapters === 0 ? "NO CHAPTERS" : i.unread === 0 ? `${i.chapters} CH · READ` : `${i.unread} / ${i.chapters} UNREAD`);
+  const begun = (i) => i.unread > 0 && i.unread < i.chapters;
+  /** One short line: how much there is, or how much is left once you have begun. @param {Item} i */
+  const meta = (i) => (i.chapters === 0 ? "No chapters" : i.unread === 0 ? "Read" : begun(i) ? `${i.unread} left` : `${i.chapters} ch.`);
+  /** How much of it is read, 0 to 100. @param {Item} i */
+  const done = (i) => (i.chapters ? (100 * (i.chapters - i.unread)) / i.chapters : 0);
 </script>
 
 <svelte:window onkeydown={key} />
 
-<header>
-  <h1>Library</h1>
-  {#if items}<span class="label count">{items.length} series · {unread} unread</span>{/if}
+<PageHead title="Library" sub={items ? `${items.length} series · ${unread} unread` : ""}>
   <label class={["field", "search", { open: searching || q }]}>
     <Icon name="search" size={15} />
     <span class="sr-only">Search the library</span>
     <input type="search" placeholder="Search the library" bind:value={q} />
   </label>
-  <div class="tools">
     <button class="btn icon phone" onclick={() => (searching = !searching)} aria-label="Search" aria-pressed={searching}><Icon name="search" /></button>
     <button class={["btn", "icon", { lit: activeFilters > 0 }]} onclick={() => (panel = true)} aria-label="Filter, sort and display" title="Filter, sort and display">
       <Icon name="filter" />
@@ -266,9 +277,12 @@
       <Icon name="refresh" size={16} /><span class="txt">{updating ? "Updating…" : "Update library"}</span>
     </button>
     {/if}
-  </div>
-</header>
+  {#snippet tabs()}
+    {@render categories()}
+  {/snippet}
+</PageHead>
 
+{#snippet categories()}
 {#if tabs.length}
   <nav class="tabs" aria-label="Categories">
     {#each tabs as t (t.id)}
@@ -278,12 +292,15 @@
     {/each}
   </nav>
 {/if}
+{/snippet}
 {#if note}<p class="note" role="status">{note}</p>{/if}
 
 {#if error}
   <div class="empty"><h2>The library did not load</h2><p>{error}</p><button class="btn" onclick={load}>Try again</button></div>
 {:else if items === null}
-  <div class="empty" aria-busy="true">Loading…</div>
+  <ul class={["grid", "comfortable", `size-${prefs.size}`]} aria-busy="true" aria-label="Loading the library">
+    {#each { length: 18 }, n (n)}<li><span class="cover skel"></span></li>{/each}
+  </ul>
 {:else if items.length === 0}
   <div class="empty">
     <h2>Your library is empty</h2>
@@ -294,11 +311,12 @@
     {#if q}<p>Nothing here matches “{q}”.</p>{:else if activeFilters}<p>Nothing here passes the filters.</p><button class="btn" onclick={() => (prefs.filters = {})}>Clear filters</button>{:else}<p>No series in this category yet.{#if !viewer.readonly}{" "}Long-press or right-click series to put them here.{/if}</p>{/if}
   </div>
 {:else if prefs.layout === "list"}
+  {@render continueShelf()}
   <ul class="list">
     {#each shown as i (i.id)}
       <li>
         <a href="/series/{i.id}" class={{ sel: selected.has(i.id) }} onclick={(e) => open(e, i)} oncontextmenu={(e) => context(e, i)} aria-current={selected.has(i.id) ? "true" : undefined}>
-          <img src={coverUrl(i.id, 48)} alt="" loading="lazy" decoding="async" />
+          <span class="tiny"><Cover src={coverUrl(i.id, 48)} title={i.title} small /></span>
           <span class="title">{i.title}</span>
           <span class="label">{meta(i)}</span>
           {@render badges(i)}
@@ -307,14 +325,16 @@
     {/each}
   </ul>
 {:else}
+  {@render continueShelf()}
   <ul class={["grid", prefs.layout, `size-${prefs.size}`]}>
     {#each shown as i (i.id)}
       <li>
         <a href="/series/{i.id}" class={["card", { sel: selected.has(i.id) }]} onclick={(e) => open(e, i)} oncontextmenu={(e) => context(e, i)} aria-current={selected.has(i.id) ? "true" : undefined} title={prefs.layout === "covers" ? i.title : undefined}>
           <span class="cover">
-            <img src={coverUrl(i.id)} alt="" loading="lazy" decoding="async" />
+            <Cover src={coverUrl(i.id)} title={i.title} />
             <span class="badges">{@render badges(i)}</span>
-            {#if prefs.layout === "compact"}<span class="over">{i.title}</span>{/if}
+            {#if prefs.layout === "compact"}<span class={["over", { roomy: prefs.continueButton && i.next_chapter != null }]}><span>{i.title}</span></span>{/if}
+            {#if begun(i)}<span class="far" aria-hidden="true"><span style:width="{done(i)}%"></span></span>{/if}
             {#if selected.has(i.id)}<span class="tick" aria-hidden="true"><Icon name="check" size={16} /></span>{/if}
           </span>
           {#if prefs.layout === "comfortable"}
@@ -332,6 +352,28 @@
     {/each}
   </ul>
 {/if}
+
+{#snippet continueShelf()}
+  {#if shelf}
+    <section class="shelf" aria-label="Continue reading">
+      <h2 class="label">Continue reading</h2>
+      <ul>
+        {#each reading as r (r.series_id)}
+          <li>
+            <a href="/read/{r.resume}" title={r.read ? "Opens the next chapter" : r.chapter}>
+              <span class="tiny"><Cover src={coverUrl(r.series_id, 48)} title={r.series} small lazy={false} /></span>
+              <span class="what">
+                <span class="s">{r.series}</span>
+                <span class="c">{r.read ? "Next chapter" : r.chapter}</span>
+                {#if !r.read && r.page_count}<span class="meter" aria-hidden="true"><span style:width="{(100 * (r.last_page + 1)) / r.page_count}%"></span></span>{/if}
+              </span>
+            </a>
+          </li>
+        {/each}
+      </ul>
+    </section>
+  {/if}
+{/snippet}
 
 {#snippet badges(/** @type {Item} */ i)}
   {#if prefs.badges.unread && i.unread > 0}<span class={["badge", { new: i.new > 0 }]} aria-label="{i.unread} unread">{i.unread}</span>{/if}
@@ -421,6 +463,12 @@
         <label class="radio"><input type="checkbox" bind:checked={prefs.continueButton} />Continue-reading button</label>
       </fieldset>
     {/if}
+    {#if !viewer.readonly}
+      <fieldset>
+        <legend class="label">Continue reading</legend>
+        <label class="radio"><input type="checkbox" bind:checked={prefs.shelf} />Show what you read last above the series</label>
+      </fieldset>
+    {/if}
     <fieldset>
       <legend class="label">Tabs</legend>
       <label class="radio"><input type="checkbox" bind:checked={prefs.tabCounts} />Show how many series each tab has</label>
@@ -430,27 +478,7 @@
 </Sheet>
 
 <style>
-  header {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 12px 16px;
-    padding: 18px 28px;
-    border-bottom: 1px solid var(--rule);
-  }
-  h1 {
-    margin: 0;
-    font-size: 24px;
-    font-weight: 600;
-    letter-spacing: -0.01em;
-    color: var(--ink);
-  }
-  .tools {
-    display: flex;
-    gap: 8px;
-  }
   .search {
-    margin-left: auto;
     width: 240px;
   }
   .phone {
@@ -548,21 +576,106 @@
     background: var(--hover);
     box-shadow: var(--cover-shadow);
   }
-  .cover img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
-    transition: transform 0.2s;
-  }
-  .card:hover .cover img {
+  .card:hover .cover :global(img) {
     transform: scale(1.03);
+  }
+  .card:hover .title {
+    text-decoration: underline;
+    text-decoration-color: var(--faint);
+    text-underline-offset: 3px;
+  }
+  .cover.skel {
+    box-shadow: none;
+  }
+  /* How far you are, along the cover's foot; only on series you have begun. */
+  .far {
+    position: absolute;
+    inset: auto 0 0 0;
+    height: 4px;
+    background: rgb(0 0 0 / 0.55);
+  }
+  .far > span {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+  }
+  .tiny {
+    display: block;
+    flex-shrink: 0;
+    width: 40px;
+    aspect-ratio: 2 / 3;
+    border-radius: 2px;
+    overflow: hidden;
+    background: var(--hover);
+  }
+  .shelf {
+    padding: 20px 0 0;
+  }
+  .shelf h2 {
+    margin: 0;
+    padding: 0 28px 10px;
+  }
+  .shelf ul {
+    list-style: none;
+    display: flex;
+    gap: 12px;
+    margin: 0;
+    padding: 0 28px 4px;
+    overflow-x: auto;
+    scroll-padding: 0 28px;
+    scroll-snap-type: x proximity;
+    scrollbar-width: none;
+  }
+  .shelf li {
+    flex: 0 0 264px;
+    min-width: 0;
+    scroll-snap-align: start;
+  }
+  .shelf a {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    height: 100%;
+    padding: 8px;
+    border: 1px solid var(--rule-soft);
+    border-radius: 6px;
+    text-decoration: none;
+    transition: background 0.12s, border-color 0.12s;
+  }
+  .shelf a:hover {
+    background: var(--hover);
+    border-color: var(--faint);
+  }
+  .what {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .s,
+  .c {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .s {
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--ink);
+  }
+  .c {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .what .meter {
+    margin-top: 4px;
   }
   .card.sel .cover {
     outline: 3px solid var(--accent);
     outline-offset: 2px;
   }
-  .card.sel .cover img {
+  .card.sel .cover :global(img) {
     opacity: 0.7;
   }
   .tick {
@@ -598,19 +711,29 @@
     width: 34px;
     height: 34px;
     border-radius: 50%;
-    background: color-mix(in srgb, var(--accent) 88%, transparent);
-    color: var(--accent-ink);
-    box-shadow: 0 2px 10px rgb(0 0 0 / 0.35);
+    background: rgb(12 14 18 / 0.72);
+    color: #fff;
+    backdrop-filter: blur(6px);
     pointer-events: auto;
-    opacity: 0.92;
     transition: transform 0.12s, opacity 0.12s;
   }
   .resume :global(path) {
     fill: currentColor;
   }
   .resume:hover {
-    opacity: 1;
+    background: var(--accent);
+    color: var(--accent-ink);
     transform: scale(1.08);
+  }
+  /* With a mouse it appears over the cover you point at, so the art stays clear; touch always has it. */
+  @media (hover: hover) {
+    .resume {
+      opacity: 0;
+    }
+    .grid li:hover .resume,
+    .resume:focus-visible {
+      opacity: 1;
+    }
   }
   .size-s .resume {
     width: 28px;
@@ -629,17 +752,15 @@
     font: 500 11px/1 var(--mono);
     padding: 4px 6px;
     border-radius: 3px;
-    background: var(--panel);
-    color: var(--ink);
-    border: 1px solid var(--rule-soft);
+    background: rgb(12 14 18 / 0.78);
+    color: #fff;
   }
   .badge.new {
     background: var(--accent);
     color: var(--accent-ink);
-    border-color: var(--accent);
   }
   .badge.dl {
-    color: var(--ok);
+    color: #86d1a0;
   }
   .badge.local {
     font-size: 10px;
@@ -653,11 +774,17 @@
     color: #fff;
     font-size: 13px;
     line-height: 1.25;
+  }
+  .over > span {
     display: -webkit-box;
     -webkit-line-clamp: 2;
     line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
+  }
+  /* Room for the continue button in the corner. */
+  .over.roomy {
+    padding-right: 46px;
   }
   .title {
     font-size: 14px;
@@ -693,13 +820,6 @@
     background: var(--hover);
     box-shadow: inset 3px 0 0 var(--accent);
   }
-  .list img {
-    width: 40px;
-    aspect-ratio: 2 / 3;
-    object-fit: cover;
-    border-radius: 2px;
-    background: var(--hover);
-  }
   .list .title {
     flex: 1;
     -webkit-line-clamp: 1;
@@ -726,25 +846,37 @@
     color: var(--ink);
   }
   @media (max-width: 760px) {
-    header {
-      padding: 10px 12px 10px 16px;
-      gap: 8px;
-    }
-    h1 {
-      font-size: 20px;
-    }
-    .count {
-      display: none;
-    }
-    .tools {
-      gap: 4px;
-    }
-    .tools .btn {
-      border: 0;
+    .btn.phone,
+    .btn.icon,
+    .btn.update {
+      border-color: transparent;
       background: none;
     }
-    .tools .btn.primary {
+    .btn.update {
       color: var(--accent);
+    }
+    .shelf {
+      padding-top: 14px;
+    }
+    .shelf h2 {
+      padding: 0 16px 8px;
+    }
+    .shelf ul {
+      gap: 8px;
+      padding: 0 12px 2px;
+      scroll-padding: 0 12px;
+    }
+    .shelf li {
+      flex-basis: 232px;
+    }
+    .over.roomy {
+      padding-right: 40px;
+    }
+    .resume {
+      width: 30px;
+      height: 30px;
+      right: 6px;
+      bottom: 8px;
     }
     .phone {
       display: inline-flex;
@@ -756,14 +888,10 @@
     .update .txt {
       display: none;
     }
-    .tools {
-      margin-left: auto;
-    }
     .search {
       display: none;
       order: 10;
       width: 100%;
-      margin: 0 4px 4px 0;
     }
     .search.open {
       display: flex;

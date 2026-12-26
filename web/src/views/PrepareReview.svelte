@@ -1,5 +1,6 @@
 <script>
   // Prepare, step two: every chapter as it will be written, to be corrected before anything is.
+  import PageHead from "../lib/PageHead.svelte";
   import { api } from "../lib/api.js";
   import Icon from "../lib/Icon.svelte";
   import { navigate } from "../lib/router.svelte.js";
@@ -186,14 +187,10 @@
   const up = $derived(path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 </script>
 
-<header class="top">
-  <a class="btn icon" href="/more/prepare{up ? `?path=${encodeURIComponent(up)}` : ''}" aria-label="Back"><Icon name="back" /></a>
-  <div class="head">
-    <h1>{scan?.series || path.split("/").at(-1)}</h1>
-    {#if path !== (scan?.series || path.split("/").at(-1))}<span class="path mono">{path}</span>{/if}
-  </div>
-  {#if scan}<span class="spacer"></span><button class="btn" onclick={startOver}>Start over</button>{/if}
-</header>
+<PageHead title={scan?.series || (path.split("/").at(-1) ?? path)} back="/more/prepare{up ? `?path=${encodeURIComponent(up)}` : ''}">
+  {#if path !== (scan?.series || path.split("/").at(-1))}<span class="path mono">{path}</span>{/if}
+  {#if scan}<button class="btn" onclick={startOver}>Start over</button>{/if}
+</PageHead>
 {#if error}<p class="note" role="alert">{error}</p>{/if}
 
 {#if !scan}
@@ -286,20 +283,8 @@
 {/if}
 
 <style>
-  .top {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 18px 28px 14px;
-    border-bottom: 1px solid var(--rule);
-  }
-  h1 {
-    margin: 0;
-    font-size: 20px;
-    font-weight: 600;
-    overflow-wrap: anywhere;
-  }
   .path {
+    margin-right: auto;
     font-size: 12px;
     color: var(--muted);
     overflow-wrap: anywhere;
@@ -466,7 +451,6 @@
     font-size: 14px;
   }
   @media (max-width: 760px) {
-    .top,
     .note,
     section,
     footer {

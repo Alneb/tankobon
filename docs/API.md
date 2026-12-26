@@ -24,7 +24,7 @@ Apps made for Suwayomi use [its API](#suwayomis-api) instead. Who may ask for wh
 | `POST /api/series/{id}/refresh` | asks an online series' source again → `{series_id, new_chapters, removed_chapters, reuploads, no_chapters, queued}` (`queued`: new chapters that download on their own); for a library-folder series, scans the folder |
 | `PUT /api/series/{id}/auto-download` | `{on}`: `true` always downloads its new chapters, `false` never, `null` as its categories say (`series.auto_download`) |
 | `PUT /api/series/{id}/interval` | `{days}`: check it every 1–28 days, or `null` to measure from its releases (`series.fetch_interval`, `interval_set`, `next_update`) |
-| `GET /api/series/{id}/cover?w=` | the cover (`cover.*` in the folder, else the first page; an online series' through its source, sharing Browse's cache) as a JPEG thumbnail `w` pixels wide (64–1200, default 480), cached; AVIF and GIF covers are sent as they are |
+| `GET /api/series/{id}/cover?w=` | the cover (`cover.*` in the folder, else the first page of chapter 1; an online series' through its source, sharing Browse's cache) as a JPEG thumbnail `w` pixels wide (64–1200, default 480), cached; GIF covers, and AVIF ones where `avifdec` is not installed, are sent as they are |
 | `PUT /api/series/{id}/reader` | the reader's options for this series, any small JSON object |
 | `PUT /api/series/{id}/chapter-view` | how this series' chapter list is filtered and sorted, a small JSON object the web UI owns (returned as `series.chapter_view`) |
 | `GET /api/chapters/{id}/pages` | `{series, count, pages: [names]}`; a chapter not on disk is read online: `{series, count, online: true}` (the page list is remembered 30 minutes) |

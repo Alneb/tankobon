@@ -27,13 +27,13 @@ RUN ./gradlew --no-daemon dist && mv build/bridge /bridge
 RUN "$JAVA_HOME/bin/jlink" --output /java --strip-debug --no-header-files --no-man-pages --compress zip-6 \
       --add-modules java.base,java.desktop,java.logging,java.management,java.naming,java.net.http,java.prefs,java.scripting,java.security.jgss,java.sql,java.xml,jdk.charsets,jdk.crypto.ec,jdk.localedata,jdk.unsupported,jdk.zipfs
 
-# 4. What it runs: cjxl, bsdtar and tesseract are for Prepare (docs/PREPARE.md).
+# 4. What it runs: cjxl, bsdtar and tesseract are for Prepare (docs/PREPARE.md), avifdec for AVIF covers.
 FROM docker.io/library/debian:trixie-slim
 LABEL org.opencontainers.image.title="tankobon" \
       org.opencontainers.image.description="A self-hosted manga server with a web reader" \
       org.opencontainers.image.licenses="AGPL-3.0-or-later"
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates tzdata libjxl-tools libarchive-tools tesseract-ocr tesseract-ocr-eng \
+ && apt-get install -y --no-install-recommends ca-certificates tzdata libjxl-tools libavif-bin libarchive-tools tesseract-ocr tesseract-ocr-eng \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --uid 1000 --no-create-home --shell /usr/sbin/nologin tankobon \
  && install -d -o 1000 -g 1000 /data /library

@@ -47,6 +47,10 @@ pub struct AppState {
     /// Pages of online chapters as fetched, so reading one again does not ask the source.
     pub online: Arc<DecodeCache>,
     /// Covers of series seen while browsing, fetched through their source.
+    /// Covers of the library folder, apart from pages so that reading does not push them out.
+    pub covers: Arc<DecodeCache>,
+    /// When the library folder was last scanned (Unix seconds): covers kept from before are checked again.
+    pub scanned_at: Arc<std::sync::atomic::AtomicI64>,
     pub thumbs: Arc<DecodeCache>,
     /// Source answers remembered for a while (so going back does not start the sidecar again).
     pub answers: Arc<answers::Answers>,
@@ -84,6 +88,8 @@ impl AppState {
             bridge: tankobon_bridge::Bridge::new(None),
             bridge_data: side.join("bridge"),
             repo_cache: side.join("repos"),
+            covers: Arc::new(DecodeCache::new(side.join("covers"), 128 << 20)),
+            scanned_at: Arc::default(),
             thumbs: Arc::new(DecodeCache::new(side.join("thumbs"), 128 << 20)),
             online: Arc::new(DecodeCache::new(side.join("online"), 512 << 20)),
             answers: Arc::default(),
@@ -135,14 +141,24 @@ impl AppState {
 pub async fn scan_library(st: &AppState) -> Result<SyncReport, String> {
     let (root, ignore) = (st.library.clone(), st.ignore.clone());
     let store = st.store.clone();
+    let scanned_at = st.scanned_at.clone();
     tokio::task::spawn_blocking(move || {
         let scan = tankobon_files::scan_library(&root, &ignore).map_err(|e| format!("{}: {e}", root.display()))?;
+        scanned_at.store(api::now(), std::sync::atomic::Ordering::Relaxed);
         let mut s = store.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         s.sync_downloaded(&scan, api::now()).map_err(|e| e.to_string())?;
         s.sync_local(&scan, api::now()).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Text only, and not the smallest answers. Pages, covers, fonts and chapter files are compressed already, and the event
+/// stream must not wait for a buffer to fill.
+fn worth_compressing(_: axum::http::StatusCode, _: axum::http::Version, h: &axum::http::HeaderMap, _: &axum::http::Extensions) -> bool {
+    let text = |t: &str| ["application/json", "text/javascript", "text/css", "text/html", "image/svg+xml"].iter().any(|k| t.starts_with(k));
+    let small = h.get(axum::http::header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()?.parse::<u64>().ok()).is_some_and(|n| n < 1024);
+    !small && h.get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(text)
 }
 
 #[derive(Serialize)]
@@ -244,6 +260,7 @@ pub fn router(state: AppState) -> Router {
         .merge(suwayomi::routes())
         .fallback(web::serve)
         .layer(axum::middleware::from_fn_with_state(state.clone(), auth::check))
+        .layer(tower_http::compression::CompressionLayer::new().compress_when(worth_compressing))
         .with_state(state)
 }
 
@@ -259,6 +276,73 @@ mod tests {
     pub(crate) struct Fixture {
         _dir: tempfile::TempDir,
         pub(crate) state: AppState,
+    }
+
+    /// A `cover.jpg` that is really an AVIF goes out as what it is, and one a browser kept is shown while it asks again.
+    #[tokio::test]
+    async fn a_cover_is_what_its_bytes_say() {
+        let f = fixture().await;
+        let avif = b"\0\0\0\x1cftypavif\0\0\0\0";
+        std::fs::write(f.state.library.join("Alpha/cover.jpg"), avif).expect("write");
+        scan_library(&f.state).await.expect("scan");
+        let id = f.state.store.lock().expect("lock").library(0).expect("library")[0].id;
+        let req = Request::get(format!("/api/series/{id}/cover?w=200")).body(Body::empty()).expect("request");
+        let r = router(f.state.clone()).oneshot(req).await.expect("answer");
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(r.headers()[header::CONTENT_TYPE], "image/avif");
+        assert!(r.headers()[header::CACHE_CONTROL].to_str().expect("text").contains("stale-while-revalidate"));
+        assert_eq!(r.into_body().collect().await.expect("body").to_bytes().as_ref(), avif);
+    }
+
+    /// A cover seen before is answered without the library (its disk may sleep); after a scan a new one takes its place.
+    #[tokio::test]
+    async fn a_cover_is_kept_until_a_scan_finds_another() {
+        let f = fixture().await;
+        let file = f.state.library.join("Alpha/cover.png");
+        let png = |shade: u8| {
+            let mut out = std::io::Cursor::new(Vec::new());
+            image::RgbImage::from_pixel(8, 12, image::Rgb([shade; 3])).write_to(&mut out, image::ImageFormat::Png).expect("png");
+            out.into_inner()
+        };
+        let (old, new) = (png(10), png(200));
+        std::fs::write(&file, &old).expect("write");
+        scan_library(&f.state).await.expect("scan");
+        let id = f.state.store.lock().expect("lock").library(0).expect("library")[0].id;
+        let ask = || async {
+            let req = Request::get(format!("/api/series/{id}/cover?w=200")).body(Body::empty()).expect("request");
+            let r = router(f.state.clone()).oneshot(req).await.expect("answer");
+            r.into_body().collect().await.expect("body").to_bytes().to_vec()
+        };
+        assert_eq!(ask().await, old);
+        std::fs::remove_file(&file).expect("remove");
+        assert_eq!(ask().await, old, "not read from the library again");
+        std::fs::write(&file, [new.as_slice(), b"longer"].concat()).expect("write");
+        f.state.scanned_at.store(i64::MAX, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(ask().await, old, "the one it has first");
+        for _ in 0..100 {
+            if ask().await != old {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("the new cover never came");
+    }
+
+    #[tokio::test]
+    async fn text_is_compressed_and_pictures_are_not() {
+        let f = fixture().await;
+        let page = "x".repeat(4000);
+        let app = Router::new()
+            .route("/json", axum::routing::get(move || async move { ([(header::CONTENT_TYPE, "application/json")], page) }))
+            .route("/jpeg", axum::routing::get(|| async { ([(header::CONTENT_TYPE, "image/jpeg")], vec![0u8; 4000]) }))
+            .route("/events", axum::routing::get(|| async { ([(header::CONTENT_TYPE, "text/event-stream")], "data: 1\n\n".repeat(500)) }))
+            .layer(tower_http::compression::CompressionLayer::new().compress_when(worth_compressing))
+            .with_state(f.state.clone());
+        for (path, packed) in [("/json", true), ("/jpeg", false), ("/events", false)] {
+            let req = Request::get(path).header(header::ACCEPT_ENCODING, "gzip").body(Body::empty()).expect("request");
+            let r = app.clone().oneshot(req).await.expect("answer");
+            assert_eq!(r.headers().contains_key(header::CONTENT_ENCODING), packed, "{path}");
+        }
     }
 
     /// A library with one series of two CBZ chapters.

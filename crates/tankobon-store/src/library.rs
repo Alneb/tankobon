@@ -96,13 +96,28 @@ pub struct ChapterRow {
 
 /// The chapter "continue reading" opens in series `s`: the one begun, else the first unread after the last one read,
 /// else the first unread (as the series page's Continue).
-const NEXT_CHAPTER: &str = "(SELECT n.id FROM chapters n
-      WHERE n.series_id = s.id AND n.read = 0 AND (s.source != 0 OR n.file IS NOT NULL)
-      ORDER BY n.last_page > 0 DESC,
-               n.source_order > COALESCE((SELECT MAX(r.source_order) FROM chapters r
-                                          WHERE r.series_id = s.id AND r.read = 1), -1) DESC,
-               n.source_order, n.id
-      LIMIT 1)";
+///
+/// Three small lookups rather than one ORDER BY over all of it: that one looked for the last chapter read again for every
+/// unread chapter, which took over a second for a library of 9000 chapters.
+const NEXT_CHAPTER: &str = "COALESCE(
+      (SELECT n.id FROM chapters n
+       WHERE n.series_id = s.id AND n.read = 0 AND (s.source != 0 OR n.file IS NOT NULL) AND n.last_page > 0
+       ORDER BY n.source_order > COALESCE((SELECT MAX(r.source_order) FROM chapters r
+                                           WHERE r.series_id = s.id AND r.read = 1), -1) DESC,
+                n.source_order, n.id
+       LIMIT 1),
+      (SELECT n.id FROM chapters n
+       WHERE n.series_id = s.id AND n.read = 0 AND (s.source != 0 OR n.file IS NOT NULL)
+         AND n.source_order > COALESCE((SELECT MAX(r.source_order) FROM chapters r
+                                        WHERE r.series_id = s.id AND r.read = 1), -1)
+       ORDER BY n.source_order, n.id LIMIT 1),
+      (SELECT n.id FROM chapters n
+       WHERE n.series_id = s.id AND n.read = 0 AND (s.source != 0 OR n.file IS NOT NULL)
+       ORDER BY n.source_order, n.id LIMIT 1))";
+
+/// Whose first page stands in for a missing cover: chapter 1, or the first whole-numbered one. A prologue or a side story
+/// (0.5) often comes first and has a cover of its own.
+const COVER_CHAPTER: &str = "ORDER BY COALESCE(c.number >= 1 AND c.number = CAST(c.number AS INTEGER), 0) DESC, c.source_order LIMIT 1";
 
 /// One save of where you are in a chapter.
 #[derive(Clone, Copy, Debug, Default)]
@@ -369,7 +384,7 @@ impl Store {
         let first: Option<String> = self
             .conn
             .query_row(
-                "SELECT file FROM chapters WHERE series_id = ?1 AND file IS NOT NULL ORDER BY source_order LIMIT 1",
+                &format!("SELECT c.file FROM chapters c WHERE c.series_id = ?1 AND c.file IS NOT NULL {COVER_CHAPTER}"),
                 [series_id],
                 |r| r.get(0),
             )
@@ -382,8 +397,10 @@ impl Store {
         Ok(self
             .conn
             .query_row(
-                "SELECT s.dir, (SELECT c.file FROM chapters c WHERE c.series_id = s.id AND c.file IS NOT NULL ORDER BY c.source_order LIMIT 1)
-                 FROM series s WHERE s.id = ?1 AND s.dir IS NOT NULL",
+                &format!(
+                    "SELECT s.dir, (SELECT c.file FROM chapters c WHERE c.series_id = s.id AND c.file IS NOT NULL {COVER_CHAPTER})
+                     FROM series s WHERE s.id = ?1 AND s.dir IS NOT NULL"
+                ),
                 [series_id],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
@@ -409,10 +426,9 @@ impl Store {
                 "SELECT c.id, c.name, c.number, s.id, s.title, c.last_read_at, c.read, c.last_page, c.page_count, c.number_label,
                     (SELECT SUM(t.read_seconds) FROM chapters t WHERE t.series_id = s.id),
                     CASE WHEN c.read = 0 THEN c.id ELSE {NEXT_CHAPTER} END
-             FROM chapters c JOIN series s ON s.id = c.series_id
-             WHERE c.last_read_at IS NOT NULL
-               AND c.id = (SELECT c2.id FROM chapters c2 WHERE c2.series_id = c.series_id AND c2.last_read_at IS NOT NULL
-                           ORDER BY c2.last_read_at DESC, c2.source_order DESC LIMIT 1)
+             FROM series s JOIN chapters c
+               ON c.id = (SELECT c2.id FROM chapters c2 WHERE c2.series_id = s.id AND c2.last_read_at IS NOT NULL
+                          ORDER BY c2.last_read_at DESC, c2.source_order DESC LIMIT 1)
              ORDER BY c.last_read_at DESC LIMIT ?1"
             ),
             limit,
@@ -612,6 +628,23 @@ mod tests {
         assert!(s.forget_history(Some(id)).expect("forget") > 0);
         assert!(s.history(10).expect("history").is_empty());
         assert!(s.chapters(id).expect("chapters")[0].read, "forgetting History keeps read marks");
+    }
+
+    #[test]
+    fn a_side_story_first_does_not_lend_its_cover() {
+        let mut s = Store::memory().expect("store");
+        s.sync_local(&[series("Alpha", &["Chapter 000x5 - Memories.cbz", "Chapter 001 - Start.cbz", "Chapter 002.cbz"])], 1000)
+            .expect("sync");
+        s.sync_local(&[series("Beta", &["Extra.cbz", "Other.cbz"])], 1000).expect("sync");
+        let first = |t: &str| {
+            let id = s.conn.query_row("SELECT id FROM series WHERE title = ?1", [t], |r| r.get(0)).expect("id");
+            match s.cover_source(id).expect("cover") {
+                Some((_, CoverSource::FirstPage(f))) => f,
+                _ => String::new(),
+            }
+        };
+        assert_eq!(first("Alpha"), "Chapter 001 - Start.cbz");
+        assert_eq!(first("Beta"), "Extra.cbz", "no numbers: the first there is");
     }
 
     #[test]

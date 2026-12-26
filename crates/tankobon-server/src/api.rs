@@ -188,43 +188,82 @@ pub async fn cover(State(st): State<AppState>, Path(id): Path<i64>, Query(q): Qu
     send_cover(&st, src, width).await
 }
 
-/// A cover from the library folder, as a JPEG thumbnail `width` wide (kept in the decode cache).
+fn internal(e: impl std::fmt::Display) -> ApiError {
+    ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+}
+
+/// A cover from the library folder, as a JPEG thumbnail `width` wide.
+///
+/// The library may sit on a hard disk that sleeps, so a cover shown before is answered from the cache without looking at
+/// the library at all. After a scan (the disk is awake then) each is checked once, behind the answer.
 pub(crate) async fn send_cover(st: &AppState, src: (String, CoverSource), width: u32) -> ApiResult<Response> {
-    let root = st.library.clone();
-    let cache = st.decoded.clone();
+    let (dir, which) = src;
+    let file = match &which {
+        CoverSource::File(f) | CoverSource::FirstPage(f) => f,
+    };
+    let path = st.library.join(&dir).join(file);
+    // A note naming the thumbnail made last for this file.
+    let note = st.covers.path_for_key(&format!("cover\0{}\0{width}", path.display()));
+    let covers = st.covers.clone();
+    let n2 = note.clone();
+    let had = tokio::task::spawn_blocking(move || covers.follow(&n2)).await.map_err(internal)?;
+    let bytes = match had {
+        Some((bytes, at)) => {
+            if at < st.scanned_at.load(std::sync::atomic::Ordering::Relaxed) {
+                let st = st.clone();
+                tokio::spawn(async move { make_cover(&st, path, which, width, note).await });
+            }
+            bytes
+        }
+        None => make_cover(st, path, which, width, note).await?,
+    };
+    let mime = PageKind::sniff(&bytes).map_or("application/octet-stream", PageKind::mime);
+    // The browser shows the one it has and asks again behind it.
+    Ok(([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "private, max-age=600, stale-while-revalidate=2592000")], bytes)
+        .into_response())
+}
+
+/// Makes a cover's thumbnail unless the one kept is of this very file, and notes which it is.
+async fn make_cover(
+    st: &AppState,
+    path: std::path::PathBuf,
+    which: CoverSource,
+    width: u32,
+    note: std::path::PathBuf,
+) -> ApiResult<Vec<u8>> {
+    let cache = st.covers.clone();
     let permit = st.decode_slots.clone().acquire_owned().await.map_err(|e| ApiError(StatusCode::SERVICE_UNAVAILABLE, e.to_string()))?;
-    let (mime, bytes) = tokio::task::spawn_blocking(move || -> Result<(&'static str, Vec<u8>), FilesError> {
+    let bytes = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, FilesError> {
         let _permit = permit;
-        let (dir, which) = src;
-        let path = match &which {
-            CoverSource::File(file) => root.join(&dir).join(file),
-            CoverSource::FirstPage(chapter) => root.join(&dir).join(chapter),
-        };
-        // `usize::MAX` keeps covers apart from decoded pages in the same cache.
-        let cached = cache.path_for(&path, usize::MAX, Some(width));
-        if let Some(b) = cache.get(&cached) {
-            return Ok(("image/jpeg", b));
-        }
-        let page = match which {
-            CoverSource::File(file) => {
-                let kind = PageKind::from_name(&file).ok_or(FilesError::NoPage(0))?;
-                Page { kind, bytes: std::fs::read(&path)? }
+        let made = cache.path_for(&path, usize::MAX, Some(width));
+        let bytes = match cache.get(&made) {
+            Some(b) => b,
+            None => {
+                let page = match which {
+                    CoverSource::File(file) => {
+                        let bytes = std::fs::read(&path)?;
+                        // By content first: a `cover.jpg` is often an AVIF or WebP under the wrong name.
+                        let kind = PageKind::sniff(&bytes).or_else(|| PageKind::from_name(&file)).ok_or(FilesError::NoPage(0))?;
+                        Page { kind, bytes }
+                    }
+                    CoverSource::FirstPage(_) => tankobon_files::read_page(&path, 0)?,
+                };
+                let page = match (page.kind == PageKind::Avif).then(|| tankobon_files::avif_to_jpeg(&page.bytes)).flatten() {
+                    Some(bytes) => Page { kind: PageKind::Jpeg, bytes },
+                    None => page,
+                };
+                // A page this cannot shrink (or decode) still goes out as it is: the browser may manage.
+                let b = tankobon_files::thumbnail(page.kind, &page.bytes, width).ok().flatten().unwrap_or(page.bytes);
+                cache.put(&made, &b);
+                b
             }
-            CoverSource::FirstPage(_) => tankobon_files::read_page(&path, 0)?,
         };
-        // A page this cannot shrink (or decode) still goes out as it is: the browser may manage.
-        match tankobon_files::thumbnail(page.kind, &page.bytes, width) {
-            Ok(Some(small)) => {
-                cache.put(&cached, &small);
-                Ok(("image/jpeg", small))
-            }
-            _ => Ok((page.kind.mime(), page.bytes)),
-        }
+        cache.note(&note, &made);
+        Ok(bytes)
     })
     .await
-    .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
-    // Covers change rarely; a scan that finds a new one changes nothing in the URL, so keep it short.
-    Ok(([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "private, max-age=600")], bytes).into_response())
+    .map_err(internal)??;
+    Ok(bytes)
 }
 
 pub async fn pages(State(st): State<AppState>, Path(id): Path<i64>) -> ApiResult<Json<Value>> {

@@ -1,5 +1,6 @@
 <script>
   // The download queue, as Mihon's: in order, grouped by series, live progress, pause, and moving things up or down.
+  import PageHead from "../lib/PageHead.svelte";
   import { api } from "../lib/api.js";
   import Icon from "../lib/Icon.svelte";
   import { queue, watch, reload } from "../lib/downloads.svelte.js";
@@ -43,12 +44,10 @@
   }
 </script>
 
-<header class="top">
-  <h1>Downloads</h1>
+<PageHead title="Downloads" back="/more" backLabel="Back to More">
   <span class="label count">
     {summary}{#if failed.length}{summary ? " · " : ""}<span class="warn">{failed.length} failed</span>{/if}
   </span>
-  <span class="spacer"></span>
   {#if failed.length}
     <button class="btn" onclick={() => act(() => api.download({ chapters: failed.map((i) => i.chapter_id) }))}>Retry failed</button>
     <button class="btn" onclick={() => act(() => api.dequeue())}>Clear failed</button>
@@ -58,7 +57,7 @@
       <Icon name={queue.paused ? "play" : "pause"} size={16} />{queue.paused ? "Resume" : "Pause"}
     </button>
   {/if}
-</header>
+</PageHead>
 {#if note}<p class="note" role="status">{note}</p>{/if}
 
 {#if !queue.loaded}
@@ -106,20 +105,8 @@
 {/if}
 
 <style>
-  .top {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px 12px;
-    padding: 22px 28px 14px;
-    border-bottom: 1px solid var(--rule);
-  }
-  h1 {
-    margin: 0;
-    font-size: 20px;
-    font-weight: 600;
-  }
   .count {
+    margin-right: auto;
     color: var(--muted);
   }
   .warn,
@@ -245,7 +232,6 @@
     }
   }
   @media (max-width: 760px) {
-    .top,
     .ghead,
     li,
     .note,

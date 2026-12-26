@@ -1,6 +1,7 @@
 <script>
   // Browse (Mihon's): Sources, the places to find series, and Extensions, what provides them. Sources are grouped
   // by language (only the languages you browse; MangaDex alone has 60), with pinned and last used on top.
+  import PageHead from "../lib/PageHead.svelte";
   import { api } from "../lib/api.js";
   import { route, navigate } from "../lib/router.svelte.js";
   import { langName, byLang, shownLangs, setShownLangs, isShown } from "../lib/langs.js";
@@ -160,9 +161,7 @@
   }
 </script>
 
-<header>
-  <h1>Browse</h1>
-  <div class="tools">
+<PageHead title="Browse">
     {#if tab === "extensions"}
       <input class="field search" type="search" placeholder="Search extensions" bind:value={q} aria-label="Search extensions" />
       <button class="btn icon" onclick={() => loadExtensions(true)} disabled={refreshing} aria-label="Check the repositories again" title="Check the repositories again"><Icon name="refresh" /></button>
@@ -173,15 +172,16 @@
         <input class="field search" type="search" placeholder="Search all sources" bind:value={gq} aria-label="Search all sources" />
       </form>
     {/if}
-    <button class="btn" onclick={() => (langPanel = true)}>Show</button>
-  </div>
-</header>
+    <button class="btn" onclick={() => (langPanel = true)} aria-label="Languages and 18+ sources" title="Languages and 18+ sources"><Icon name="filter" size={16} /><span class="wide">Languages</span></button>
+  {#snippet tabs()}
 <nav class="tabs" aria-label="Browse">
   <button class={{ on: tab === "sources" }} aria-current={tab === "sources" ? "page" : undefined} onclick={() => navigate("/browse", { replace: true })}>Sources</button>
   <button class={{ on: tab === "extensions" }} aria-current={tab === "extensions" ? "page" : undefined} onclick={() => navigate("/browse?tab=extensions", { replace: true })}>
     Extensions{#if exts && exts.installed.some((i) => i.update)}<span class="n up">{exts.installed.filter((i) => i.update).length}</span>{/if}
   </button>
 </nav>
+  {/snippet}
+</PageHead>
 
 {#if error}<p class="note err">{error}</p>{/if}
 
@@ -287,7 +287,7 @@
   {/if}
 {/if}
 
-<Sheet bind:open={langPanel} title="Show">
+<Sheet bind:open={langPanel} title="Languages and content">
   <fieldset>
     <legend class="label">Content</legend>
     <label class="radio"><input type="checkbox" bind:checked={adult} />Extensions and sources marked 18+</label>
@@ -307,28 +307,6 @@
 </Sheet>
 
 <style>
-  header {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 12px 16px;
-    padding: 18px 28px;
-    border-bottom: 1px solid var(--rule);
-  }
-  h1 {
-    margin: 0;
-    font-size: 24px;
-    font-weight: 600;
-    letter-spacing: -0.01em;
-    color: var(--ink);
-  }
-  .tools {
-    margin-left: auto;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    align-items: center;
-  }
   .search {
     width: 220px;
   }
@@ -377,28 +355,44 @@
     padding: 18px 28px 6px;
     color: var(--faint);
   }
+  .group .btn {
+    font-family: var(--font);
+    letter-spacing: 0;
+    text-transform: none;
+  }
+  /* Boxes side by side where there is room, so a source's buttons stay near its name. */
   .rows {
     list-style: none;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+    gap: 10px;
     margin: 0;
-    padding: 0;
+    padding: 4px 28px 8px;
+  }
+  .rows:first-of-type {
+    padding-top: 20px;
   }
   .rows li {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding-right: 20px;
-    border-bottom: 1px solid var(--rule-soft);
+    gap: 6px;
+    min-width: 0;
+    padding-right: 10px;
+    border: 1px solid var(--rule-soft);
+    border-radius: 8px;
+    transition: background 0.12s, border-color 0.12s;
   }
   .rows li:hover {
     background: var(--hover);
+    border-color: var(--faint);
   }
   .src {
     flex: 1;
     min-width: 0;
     display: flex;
     align-items: center;
-    gap: 14px;
-    padding: 10px 8px 10px 28px;
+    gap: 12px;
+    padding: 11px 4px 11px 14px;
     text-decoration: none;
   }
   img,
@@ -428,7 +422,7 @@
   .adult {
     margin-left: 6px;
     padding: 2px 4px;
-    border: 1px solid var(--rule);
+    border: 1px solid var(--rule-soft);
     border-radius: 3px;
     color: var(--muted);
   }
@@ -444,8 +438,8 @@
     border-color: var(--accent);
   }
   .ext {
-    padding: 10px 20px 10px 28px;
-    gap: 14px;
+    padding: 11px 14px;
+    gap: 12px;
   }
   .what {
     flex: 1;
@@ -489,26 +483,22 @@
     resize: vertical;
   }
   @media (max-width: 760px) {
-    header {
-      padding: 14px 16px;
-    }
-    .tools {
-      margin-left: 0;
-      width: 100%;
-    }
     .search {
-      flex: 1;
-      width: auto;
+      flex: 1 1 0;
+      width: 0;
+    }
+    .wide {
+      display: none;
     }
     .group {
       padding-left: 16px;
     }
-    .src {
-      padding-left: 16px;
+    .rows {
+      gap: 8px;
+      padding: 4px 12px 8px;
     }
-    .ext {
-      padding-left: 16px;
-      padding-right: 12px;
+    .rows:first-of-type {
+      padding-top: 12px;
     }
     .note {
       padding: 12px 16px;

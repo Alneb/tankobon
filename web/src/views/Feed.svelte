@@ -1,6 +1,8 @@
 <script>
   // Updates (chapters as they arrived) and History (the last chapter you read in each series), grouped by day.
-  import { api, coverUrl } from "../lib/api.js";
+  import PageHead from "../lib/PageHead.svelte";
+  import { api, coverUrl, recall } from "../lib/api.js";
+  import Cover from "../lib/Cover.svelte";
   import Icon from "../lib/Icon.svelte";
   import { viewer } from "../lib/base.js";
   import { updates, start, why, reload as reloadUpdates } from "../lib/updates.svelte.js";
@@ -23,8 +25,7 @@
       .catch((/** @type {Error} */ e) => (error = e.message));
   }
   $effect(() => {
-    void kind;
-    items = null;
+    items = recall(kind)?.chapters ?? null;
     load();
   });
   // An update that ends brings its chapters into the list.
@@ -110,6 +111,18 @@
     return out;
   });
 
+  /** Which rows of several chapters are open, by day and series. @type {Record<string, boolean>} */
+  let open = $state({});
+  /** A day's chapters, one entry a series: a series that got many takes one row until it is opened. @param {string} day @param {Event[]} list */
+  const bySeries = (day, list) => grouped(list, (i) => String(i.series_id)).map((s) => ({ ...s, id: `${day}/${s.key}`, left: s.items.filter((i) => !i.read).length }));
+  /** " · 1199 to 1203", when the chapters have numbers. @param {Event[]} list */
+  function span(list) {
+    const n = list.map((i) => i.number).filter((x) => x != null);
+    if (n.length !== list.length) return "";
+    const [lo, hi] = [Math.min(...n), Math.max(...n)];
+    return lo === hi ? "" : ` · ${lo} to ${hi}`;
+  }
+
   /** @param {Event} i */
   function status(i) {
     if (kind === "history") return i.read ? "READ" : i.page_count ? `PAGE ${i.last_page + 1} / ${i.page_count}` : `PAGE ${i.last_page + 1}`;
@@ -117,8 +130,7 @@
   }
 </script>
 
-<header>
-  <h1>{kind === "updates" ? "Updates" : "History"}</h1>
+<PageHead title={kind === "updates" ? "Updates" : "History"}>
   {#if kind === "updates" && !viewer.readonly}
     {#if updates.running}
       <button class="btn" onclick={() => api.cancelUpdate().catch(() => {})} disabled={updates.running.cancelling}>{updates.running.cancelling ? "Stopping…" : "Stop"}</button>
@@ -129,7 +141,7 @@
   {#if kind === "history" && items?.length}
     <button class={["btn", { danger: confirming }]} onclick={clearAll}>{confirming ? "Tap again to clear History" : "Clear"}</button>
   {/if}
-</header>
+</PageHead>
 
 {#if kind === "updates"}
   {#if updates.running}
@@ -226,55 +238,80 @@
     {/if}
   </div>
 {:else}
+  <div class="feed">
   {#each groups as g (g.day)}
     <h2 class="label day">{g.day}</h2>
     <ul>
-      {#each g.items as i (i.chapter_id)}
-        <li class={{ read: kind === "updates" && i.read }}>
-          <a href="/series/{i.series_id}" class="cover" aria-label={i.series}><img src={coverUrl(i.series_id, 48)} alt="" loading="lazy" /></a>
-          <a href="/read/{kind === "history" ? (i.resume ?? i.chapter_id) : i.chapter_id}" class="text" title={kind === "history" && i.resume && i.resume !== i.chapter_id ? "Opens the next chapter" : undefined}>
-            <span class="series">{i.series}</span>
-            <span class="chapter">{i.chapter}{#if kind === "history" && spent(i.read_seconds)}<span class="mono time"> · {spent(i.read_seconds)}</span>{/if}</span>
-          </a>
-          <span class="label st">{kind === "history" && i.read && i.resume == null ? "DONE" : status(i)}</span>
-          {#if kind === "history"}
-            <button class="btn icon ghost" onclick={() => forget(i)} aria-label="Remove {i.series} from History" title="Remove from History"><Icon name="close" size={16} /></button>
+      {#if kind === "history"}
+        {#each g.items as i (i.chapter_id)}{@render row(i, true)}{/each}
+      {:else}
+        {#each bySeries(g.day, g.items) as s (s.key)}
+          {#if s.items.length === 1}
+            {@render row(s.items[0], true)}
+          {:else}
+            <li class={{ read: !s.left }}>
+              <a href="/series/{s.items[0].series_id}" class="cover" aria-label={s.items[0].series}><Cover src={coverUrl(s.items[0].series_id, 48)} title={s.items[0].series} small /></a>
+              <button class="text" onclick={() => (open[s.id] = !open[s.id])} aria-expanded={!!open[s.id]}>
+                <span class="series">{s.items[0].series}</span>
+                <span class="chapter">{s.items.length} new chapters{span(s.items)}</span>
+              </button>
+              <span class="label st">{s.left ? (s.left < s.items.length ? `${s.left} unread` : "") : "Read"}</span>
+              <button class={["btn", "icon", "ghost", "turn", { open: open[s.id] }]} onclick={() => (open[s.id] = !open[s.id])} aria-label="{open[s.id] ? 'Hide' : 'Show'} the chapters of {s.items[0].series}"><Icon name="down" size={16} /></button>
+            </li>
+            {#if open[s.id]}{#each s.items as i (i.chapter_id)}{@render row(i, false)}{/each}{/if}
           {/if}
-        </li>
-      {/each}
+        {/each}
+      {/if}
     </ul>
   {/each}
+  </div>
 {/if}
 
+{#snippet row(/** @type {Event} */ i, /** @type {boolean} */ whole)}
+  <li class={{ read: kind === "updates" && i.read, inner: !whole }}>
+    {#if whole}<a href="/series/{i.series_id}" class="cover" aria-label={i.series}><Cover src={coverUrl(i.series_id, 48)} title={i.series} small /></a>{/if}
+    <a href="/read/{kind === "history" ? (i.resume ?? i.chapter_id) : i.chapter_id}" class="text" title={kind === "history" && i.resume && i.resume !== i.chapter_id ? "Opens the next chapter" : undefined}>
+      {#if whole}<span class="series">{i.series}</span>{/if}
+      <span class="chapter">{i.chapter}{#if kind === "history" && spent(i.read_seconds)}<span class="mono time"> · {spent(i.read_seconds)}</span>{/if}</span>
+      {#if kind === "history" && !i.read && i.page_count}<span class="meter" aria-hidden="true"><span style:width="{(100 * (i.last_page + 1)) / i.page_count}%"></span></span>{/if}
+    </a>
+    <span class={["label", "st", { quiet: i.read }]}>{kind === "history" && i.read && i.resume == null ? "DONE" : status(i)}</span>
+    {#if kind === "history"}
+      <button class="btn icon ghost forget" onclick={() => forget(i)} aria-label="Remove {i.series} from History" title="Remove from History"><Icon name="close" size={16} /></button>
+    {/if}
+  </li>
+{/snippet}
+
 <style>
-  header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 18px 28px;
-    border-bottom: 1px solid var(--rule);
-  }
   .danger {
     color: var(--bad);
     border-color: var(--bad);
   }
   .ghost {
-    opacity: 0.5;
+    color: var(--faint);
   }
-  li:hover .ghost,
-  .ghost:focus-visible {
-    opacity: 1;
+  @media (hover: hover) {
+    .forget {
+      opacity: 0;
+    }
+    li:hover .forget,
+    .forget:focus-visible {
+      opacity: 1;
+    }
+  }
+  .turn :global(svg) {
+    transition: transform 0.15s;
+  }
+  .turn.open :global(svg) {
+    transform: rotate(180deg);
+  }
+  .feed {
+    max-width: 960px;
+    padding-bottom: 48px;
   }
   .time {
     font-size: 12px;
     color: var(--faint);
-  }
-  h1 {
-    margin: 0;
-    font-size: 24px;
-    font-weight: 600;
-    color: var(--ink);
   }
   .day {
     margin: 0;
@@ -296,13 +333,30 @@
   li:hover {
     background: var(--hover);
   }
-  .cover img {
+  .cover {
     display: block;
+    flex-shrink: 0;
     width: 40px;
     aspect-ratio: 2 / 3;
-    object-fit: cover;
     border-radius: 2px;
+    overflow: hidden;
     background: var(--hover);
+  }
+  /* A chapter under its series' row: in line with the text above it. */
+  li.inner {
+    min-height: 44px;
+    padding-left: 82px;
+  }
+  button.text {
+    padding: 0;
+    border: 0;
+    background: none;
+    text-align: left;
+    cursor: pointer;
+  }
+  .text .meter {
+    width: min(180px, 100%);
+    margin-top: 6px;
   }
   .text {
     flex: 1;
@@ -321,13 +375,21 @@
   .chapter {
     font-size: 13px;
     color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   li.read .series,
   li.read .chapter {
     color: var(--faint);
   }
   .st {
+    flex-shrink: 0;
     color: var(--accent);
+  }
+  .st.quiet,
+  li.read .st {
+    color: var(--faint);
   }
   .status {
     padding: 12px 28px 14px;
@@ -361,17 +423,10 @@
   .bad {
     color: var(--bad);
   }
-  .meter {
+  .status .meter {
     margin-top: 8px;
-    height: 3px;
-    background: var(--rule-soft);
-    border-radius: 2px;
-    overflow: hidden;
   }
-  .meter span {
-    display: block;
-    height: 100%;
-    background: var(--accent);
+  .status .meter span {
     transition: width 0.3s;
   }
   .linkish {
@@ -421,12 +476,14 @@
     text-overflow: ellipsis;
   }
   @media (max-width: 760px) {
-    header,
     .status,
     .day,
     li {
       padding-left: 16px;
       padding-right: 16px;
+    }
+    li.inner {
+      padding-left: 70px;
     }
   }
 </style>

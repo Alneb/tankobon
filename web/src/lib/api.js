@@ -21,6 +21,21 @@ function send(path, method, body, keepalive = false) {
   return call(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body), keepalive });
 }
 
+/** The last answers of the pages you go back and forth between, so they are drawn at once and then brought up to date. */
+const kept = new Map();
+/** @template T @param {string} key @param {Promise<T>} answer @returns {Promise<T>} */
+function keep(key, answer) {
+  return answer.then((r) => {
+    kept.delete(key);
+    kept.set(key, r);
+    // A long series is a few hundred kB: the latest few are enough.
+    if (kept.size > 16) kept.delete(kept.keys().next().value);
+    return r;
+  });
+}
+/** What was answered last ("library", "series/12"…), or undefined. @param {string} key @returns {any} */
+export const recall = (key) => kept.get(key);
+
 /** A guest's reading, kept in their browser: `{ [chapter]: { page, read } }`. */
 const GUEST_KEY = `tankobon.guest.${guest ?? "me"}`;
 /** @returns {Record<string, { page: number, read: boolean }>} */
@@ -97,9 +112,9 @@ export const api = {
   /** What this account may do: `{ access: "full" | "read" }`. */
   me: () => call("/api/me"),
   about: () => call("/api/about"),
-  library: () => call("/api/library"),
+  library: () => keep("library", call("/api/library")),
   scan: () => call("/api/library/scan", { method: "POST" }),
-  updates: () => call("/api/updates"),
+  updates: () => keep("updates", call("/api/updates")),
   /** Updates was looked at: the badge counts from now. */
   seenUpdates: () => call("/api/updates/seen", { method: "POST" }),
   updateStatus: () => call("/api/library/update"),
@@ -112,9 +127,9 @@ export const api = {
   setAutoDownload: (id, on) => send(`/api/series/${id}/auto-download`, "PUT", { on }),
   /** @param {number} id @param {number|null} days null: measured from its releases */
   setFetchInterval: (id, days) => send(`/api/series/${id}/interval`, "PUT", { days }),
-  history: () => call("/api/history"),
+  history: () => keep("history", call("/api/history")),
   /** @param {number|string} id */
-  series: (id) => (ownReading() ? call(`/api/series/${id}`).then(withGuestReading) : call(`/api/series/${id}`)),
+  series: (id) => keep(`series/${id}`, ownReading() ? call(`/api/series/${id}`).then(withGuestReading) : call(`/api/series/${id}`)),
   /** @param {number|string} id @param {object} opts */
   setReader: (id, opts) => (ownReading() ? Promise.resolve(null) : send(`/api/series/${id}/reader`, "PUT", opts)),
   /** @param {number} id @param {object} view */
@@ -133,7 +148,7 @@ export const api = {
   markRead: (ids, read) => send("/api/chapters/read", "POST", { ids, read }),
   /** @param {number[]} series @param {boolean} read */
   markSeriesRead: (series, read) => send("/api/series/read", "POST", { series, read }),
-  categories: () => call("/api/categories"),
+  categories: () => keep("categories", call("/api/categories")),
   /** @param {string} name @returns {Promise<{id: number}>} */
   createCategory: (name) => send("/api/categories", "POST", { name }),
   /** @param {number} id @param {{ name?: string, sort?: string|null }} patch */

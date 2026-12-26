@@ -57,7 +57,7 @@
 {:else}
   <div class="shell">
     <nav class="side" aria-label="Places">
-      <a class="brand" href="/library">tankobon</a>
+      <a class="brand" href="/library"><span class="mark"><Icon name="library" size={16} /></span>tankobon</a>
       {#each places as p (p.name)}
         <a href={p.href} class={{ on: place === p.name }} aria-current={place === p.name ? "page" : undefined}>
           <Icon name={p.name} />{p.label}
@@ -131,6 +131,7 @@
     flex: 1;
     min-width: 0;
     background: var(--panel);
+    display: flow-root;
   }
   .side {
     position: sticky;
@@ -146,12 +147,24 @@
     border-right: 1px solid var(--rule);
   }
   .brand {
-    padding: 0 20px 18px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 20px 20px;
     font-weight: 600;
     font-size: 17px;
     letter-spacing: -0.01em;
     color: var(--ink);
     text-decoration: none;
+  }
+  .mark {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 7px;
+    background: var(--accent);
+    color: var(--accent-ink);
   }
   .side a:not(.brand) {
     display: flex;
@@ -171,6 +184,7 @@
     color: var(--ink);
     background: var(--hover);
     border-left-color: var(--accent);
+    font-weight: 500;
   }
   .badge {
     margin-left: auto;
@@ -178,7 +192,7 @@
     padding: 1px 6px;
     border-radius: 10px;
     background: var(--accent);
-    color: var(--panel);
+    color: var(--accent-ink);
     font-size: 11px;
     line-height: 16px;
     text-align: center;

@@ -22,7 +22,7 @@ mod pages;
 mod scan;
 mod zipout;
 
-pub use decode::{DecodeCache, crop_borders, for_reading, greys, jxl_to_jpeg, thumbnail, to_jpeg, to_png};
+pub use decode::{DecodeCache, avif_to_jpeg, crop_borders, for_reading, greys, jxl_to_jpeg, thumbnail, to_jpeg, to_png};
 pub use download::{
     belongs_to_a_source, chapter_file_name, dotted, free_bytes, hash_of_file_name, pick_series_dir, safe_name, short_hash, write_atomic,
     write_cbz, write_series_json,

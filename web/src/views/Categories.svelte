@@ -1,5 +1,6 @@
 <script>
   // More → Categories: add, rename, reorder and delete the shelves that become Library tabs.
+  import PageHead from "../lib/PageHead.svelte";
   import { api } from "../lib/api.js";
   import Icon from "../lib/Icon.svelte";
 
@@ -69,10 +70,7 @@
   }
 </script>
 
-<header>
-  <a class="btn icon" href="/more" aria-label="Back to More"><Icon name="back" /></a>
-  <h1>Categories</h1>
-</header>
+<PageHead title="Categories" back="/more" backLabel="Back to More" />
 
 <p class="intro">Categories are the tabs of your library. A series can be in several; one in none is on the Default tab.</p>
 
@@ -112,22 +110,6 @@
 {/if}
 
 <style>
-  header {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 14px 28px 14px 18px;
-    border-bottom: 1px solid var(--rule);
-  }
-  header .btn {
-    border: 0;
-  }
-  h1 {
-    margin: 0;
-    font-size: 24px;
-    font-weight: 600;
-    color: var(--ink);
-  }
   .intro {
     margin: 0;
     padding: 16px 28px 0;
@@ -178,9 +160,6 @@
     padding: 0;
   }
   @media (max-width: 760px) {
-    header {
-      padding: 10px 16px 10px 8px;
-    }
     .intro,
     form,
     .error {

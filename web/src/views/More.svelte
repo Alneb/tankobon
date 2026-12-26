@@ -1,5 +1,6 @@
 <script>
   // More: settings that belong to this browser (the theme) and to the server (the library), and what this is.
+  import PageHead from "../lib/PageHead.svelte";
   import { api, incognito, setIncognito } from "../lib/api.js";
   import { applyTheme, getTheme } from "../lib/theme.js";
   import Icon from "../lib/Icon.svelte";
@@ -33,7 +34,8 @@
   }
 </script>
 
-<header><h1>More</h1></header>
+<PageHead title="More" />
+<div class="boxes">
 
 {#if !viewer.readonly}
 <nav class="links" aria-label="More">
@@ -104,21 +106,26 @@
   <h2 class="label">About</h2>
   <p>tankobon {about?.version ?? ""} · a manga server · AGPL-3.0</p>
 </section>
+</div>
 
 <style>
   .links {
     display: flex;
     flex-direction: column;
-    border-bottom: 1px solid var(--rule-soft);
-    max-width: 720px;
+    border: 1px solid var(--rule-soft);
+    border-radius: 8px;
+    overflow: hidden;
   }
   .links a {
     display: flex;
     align-items: center;
     gap: 14px;
-    padding: 12px 28px;
+    padding: 13px 20px;
     color: var(--muted);
     text-decoration: none;
+  }
+  .links a + a {
+    border-top: 1px solid var(--rule-soft);
   }
   .links a:hover {
     background: var(--hover);
@@ -133,12 +140,6 @@
   .lsub {
     font-size: 12px;
     color: var(--muted);
-  }
-  @media (max-width: 760px) {
-    .links a {
-      padding-left: 16px;
-      padding-right: 16px;
-    }
   }
   .toggle {
     display: flex;
@@ -157,21 +158,6 @@
     height: 18px;
     margin: 2px 0 0;
     accent-color: var(--accent);
-  }
-  header {
-    padding: 18px 28px;
-    border-bottom: 1px solid var(--rule);
-  }
-  h1 {
-    margin: 0;
-    font-size: 24px;
-    font-weight: 600;
-    color: var(--ink);
-  }
-  section {
-    padding: 20px 28px;
-    border-bottom: 1px solid var(--rule-soft);
-    max-width: 720px;
   }
   h2 {
     margin: 0 0 12px;
@@ -212,12 +198,5 @@
   .result {
     margin-top: 12px;
     font-size: 12px;
-  }
-  @media (max-width: 760px) {
-    header,
-    section {
-      padding-left: 16px;
-      padding-right: 16px;
-    }
   }
 </style>

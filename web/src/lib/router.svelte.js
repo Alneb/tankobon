@@ -1,3 +1,4 @@
+import { tick } from "svelte";
 import { base, guest } from "./base.js";
 
 // A small path router: the server answers every non-API path with the app, so real URLs work and can be shared.
@@ -47,12 +48,22 @@ export const route = $state({ current: parse() });
 export function navigate(to, opts = {}) {
   if (base && !to.startsWith(base + "/")) to = base + (to.startsWith("/") ? to : `/${to}`);
   if (opts.replace) history.replaceState(null, "", to);
-  else history.pushState(null, "", to);
+  else {
+    // Where you were, for coming back.
+    history.replaceState({ y: window.scrollY }, "");
+    history.pushState(null, "", to);
+  }
   route.current = parse();
   if (!opts.replace) window.scrollTo(0, 0);
 }
 
-addEventListener("popstate", () => (route.current = parse()));
+addEventListener("popstate", async (e) => {
+  route.current = parse();
+  const y = e.state?.y;
+  if (y == null) return;
+  await tick();
+  window.scrollTo(0, y);
+});
 
 /** Turns same-app link clicks into navigation without a page load. @param {MouseEvent} e */
 export function linkClick(e) {

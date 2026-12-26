@@ -1,6 +1,6 @@
 //! JXL pages for clients that cannot show JXL: decoded in Rust (jxl-oxide, no `djxl` needed), scaled to the width
-//! asked for, encoded as JPEG and kept in a disk cache so a page is decoded once. AVIF is never decoded: every
-//! browser and the atlas apps show it.
+//! asked for, encoded as JPEG and kept in a disk cache so a page is decoded once. AVIF pages are never decoded: every
+//! browser and the atlas apps show them. AVIF covers are, by `avifdec` when it is installed: a grid of them at full size is heavy.
 
 use crate::FilesError;
 use crate::pages::PageKind;
@@ -59,6 +59,23 @@ pub fn thumbnail(kind: PageKind, bytes: &[u8], width: u32) -> Result<Option<Vec<
     let h = (u64::from(img.height()) * u64::from(width) / u64::from(img.width().max(1))).max(1);
     let small = if img.width() > width { img.thumbnail(width, u32::try_from(h).unwrap_or(u32::MAX)) } else { img };
     Ok(Some(jpeg(small, COVER_QUALITY)?))
+}
+
+/// An AVIF as a JPEG at its own size, by `avifdec`. `None` when that is not installed or cannot read it.
+pub fn avif_to_jpeg(avif: &[u8]) -> Option<Vec<u8>> {
+    let dir = tempfile::tempdir().ok()?;
+    let (from, to) = (dir.path().join("in.avif"), dir.path().join("out.jpg"));
+    std::fs::write(&from, avif).ok()?;
+    let ok = std::process::Command::new("avifdec")
+        .args(["--jobs", "2", "--quality", "92"])
+        .arg(&from)
+        .arg(&to)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    ok.then(|| std::fs::read(&to).ok()).flatten()
 }
 
 /// A page with its plain margins cut off (Mihon's "crop borders"), as a JPEG no wider than `max_width`. `None` when
@@ -223,6 +240,22 @@ impl DecodeCache {
 
     pub fn get(&self, path: &Path) -> Option<Vec<u8>> {
         std::fs::read(path).ok()
+    }
+
+    /// Notes at `note` that `made` (a file of this cache) is the current one of its kind.
+    pub fn note(&self, note: &Path, made: &Path) {
+        if let Some(name) = made.file_name().and_then(|n| n.to_str()) {
+            self.put(note, name.as_bytes());
+        }
+    }
+
+    /// What a note points at, and when it was written (Unix seconds).
+    pub fn follow(&self, note: &Path) -> Option<(Vec<u8>, i64)> {
+        let name = String::from_utf8(self.get(note)?).ok()?;
+        let at = std::fs::metadata(note).ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+        // Only a plain file name of this folder.
+        let made = Path::new(&name).file_name().filter(|n| *n == name.as_str())?;
+        Some((self.get(&self.dir.join(made))?, i64::try_from(at).ok()?))
     }
 
     /// Stores atomically (write, then rename), and now and then trims the cache back under its size.

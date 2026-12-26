@@ -1,9 +1,10 @@
 <script>
   // A series: what it is, where you are (Continue), and its chapters, newest first as in Mihon.
-  import { api, coverUrl, chLabel, when, plain } from "../lib/api.js";
+  import { api, recall, coverUrl, chLabel, when, plain } from "../lib/api.js";
   import { navigate } from "../lib/router.svelte.js";
   import Icon from "../lib/Icon.svelte";
   import { viewer } from "../lib/base.js";
+  import Cover from "../lib/Cover.svelte";
   import CategoryPicker from "../lib/CategoryPicker.svelte";
   import Sheet from "../lib/Sheet.svelte";
   import ShareList from "../lib/ShareList.svelte";
@@ -67,13 +68,24 @@
     }
   }
 
+  /** @param {any} r */
+  function show(r) {
+    series = r.series;
+    chapters = r.chapters;
+    source = r.source;
+    view = viewOf(series.chapter_view);
+  }
+  function showKept() {
+    const r = recall(`series/${id}`);
+    if (!r) return;
+    show(r);
+    cats = (recall("categories")?.categories ?? []).filter((/** @type {{id: number}} */ c) => series.categories.includes(c.id));
+  }
+  showKept();
+
   async function load() {
     try {
-      const r = await api.series(id);
-      series = r.series;
-      chapters = r.chapters;
-      source = r.source;
-      view = viewOf(series.chapter_view);
+      show(await api.series(id));
       error = "";
       if (series.categories.length) cats = (await api.categories()).categories.filter((/** @type {{id: number}} */ c) => series.categories.includes(c.id));
       else cats = [];
@@ -123,6 +135,8 @@
     return out;
   });
   const unread = $derived(chapters.filter((c) => !c.read).length);
+  const lastRead = $derived(Math.max(0, ...chapters.map((c) => c.last_read_at ?? 0)));
+  const latest = $derived(Math.max(0, ...chapters.map((c) => c.uploaded_at ?? c.fetched_at ?? 0)));
   // Continue: the chapter you are in the middle of, else the first unread one after the last one read.
   const next = $derived.by(() => {
     const reading = chapters.find((c) => !c.read && c.last_page > 0);
@@ -274,6 +288,8 @@
   }
 </script>
 
+<svelte:head><title>{series?.title ?? "Series"} · tankobon</title></svelte:head>
+
 {#if error}
   <div class="empty"><h2>This series did not load</h2><p>{error}</p><a class="btn" href="/library">Back to the library</a></div>
 {:else if series}
@@ -283,7 +299,7 @@
     <img class="backdrop" src={coverUrl(id, 400)} alt="" aria-hidden="true" />
     <a class="back btn icon" href="/library" aria-label="Back to the library"><Icon name="back" /></a>
     <div class="head">
-      <img class="cover" src={coverUrl(id, 160)} alt="" />
+      <span class="cover"><Cover src={coverUrl(id, 160)} title={series.title} lazy={false} /></span>
       <div class="facts">
         <h1>{series.title}</h1>
         {#if series.author || series.artist}
@@ -297,7 +313,7 @@
   <div class="actions">
     {#if next}
       <a class="btn primary go" href="/read/{next.id}">
-        {next.last_page > 0 ? "Continue" : chapters.some((c) => c.read) ? "Continue" : "Start reading"} · {next.number != null ? `ch. ${chLabel(next)}` : next.name}
+        <Icon name="play" size={16} />{next.last_page > 0 ? "Continue" : chapters.some((c) => c.read) ? "Continue" : "Start reading"} · {next.number != null ? `ch. ${chLabel(next)}` : next.name}
       </a>
     {:else if chapters.length}
       <a class="btn go" href="/read/{chapters[0].id}">Read again from the start</a>
@@ -306,10 +322,10 @@
     {#if online && !series.in_library}
       <button class="btn primary" onclick={toggleLibrary}>Add to library</button>
     {:else}
-      <button class="btn" onclick={() => (picking = true)} title="Categories"><Icon name="tag" size={16} />{cats.length ? cats.map((c) => c.name).join(", ") : "Categories"}</button>
+      <button class="btn cats" onclick={() => (picking = true)} title="Categories"><Icon name="tag" size={16} /><span>{cats.length ? cats.map((c) => c.name).join(", ") : "Categories"}</span></button>
     {/if}
     {#if online && series.in_library}
-      <button class="btn" onclick={toggleLibrary} title="Take it out of the library (where you are is kept)"><Icon name="check" size={16} />In library</button>
+      <button class="btn icon kept" onclick={toggleLibrary} aria-label="In the library: take it out" title="In the library. Take it out (where you are is kept)"><Icon name="check" /></button>
     {/if}
     {#if !online || series.in_library}
       <a class="btn icon" href="/browse/search?migrate={series.id}&q={encodeURIComponent(series.title)}" aria-label="Move to another source" title="Move to another source"><Icon name="migrate" /></a>
@@ -319,6 +335,16 @@
     {#if site}<a class="btn icon" href={site} target="_blank" rel="noopener noreferrer" aria-label="Open the site" title="Open the site"><Icon name="browse" /></a>{/if}
   </div>
   {#if note}<p class="note" role="status">{note}</p>{/if}
+  {#if chapters.length}
+    <div class="progress">
+      <span class="meter" aria-hidden="true"><span style:width="{(100 * (chapters.length - unread)) / chapters.length}%"></span></span>
+      <dl>
+        <div><dt class="label">Read</dt><dd>{chapters.length - unread} of {chapters.length}</dd></div>
+        <div><dt class="label">Last read</dt><dd>{lastRead ? when(lastRead) : "Never"}</dd></div>
+        <div><dt class="label">{online ? "Newest" : "Added"}</dt><dd>{latest ? when(latest) : "Unknown"}</dd></div>
+      </dl>
+    </div>
+  {/if}
   <Sheet bind:open={shareSheet} title="Share with a link">
     {#if shareSheet}<ShareList series={{ id: series.id, title: series.title, onDisk: chapters.filter((c) => c.downloaded).length }} />{/if}
   </Sheet>
@@ -344,8 +370,8 @@
 
   </div>
   <div class="list">
-  <div class="bar">
-    <span class="label">{chapters.length}<span class="long-label">{" "}chapters</span><span class="short-label">{" "}ch.</span> · {unread} unread{#if online && downloadedCount}{" · "}{downloadedCount}<span class="long-label">{" "}downloaded</span><span class="short-label">{" "}dl</span>{/if}{#if hidden}{" · "}<button class="linkish" onclick={() => { panelTab = "filter"; panel = true; }}>{hidden} hidden</button>{/if}</span>
+  <div class={["bar", { picking: selected }]}>
+    <span class="label">{chapters.length}<span class="long-label">{" "}chapters</span><span class="short-label">{" "}ch.</span> · {unread} unread{#if online && downloadedCount}<span class="long-label">{" · "}{downloadedCount} downloaded</span>{/if}{#if hidden}{" · "}<button class="linkish" onclick={() => { panelTab = "filter"; panel = true; }}>{hidden} hidden</button>{/if}</span>
     <span class="spacer"></span>
     {#if selected}
       <span class="label">{selected.size} selected</span>
@@ -384,7 +410,10 @@
   </div>
   </div>
 {:else}
-  <div class="empty" aria-busy="true">Loading…</div>
+  <div class="layout" aria-busy="true" aria-label="Loading the series">
+    <div class="info"><section class="hero"><div class="head"><span class="cover skel"></span></div></section></div>
+    <div class="list waiting">{#each { length: 12 }, n (n)}<span class="skel"></span>{/each}</div>
+  </div>
 {/if}
 
 <Sheet bind:open={panel} title="Chapters">
@@ -504,7 +533,7 @@
                 <span class="name">{#if c.bookmarked}<span class="mark"><Icon name="bookmark" size={13} /></span>{/if}{title(c)}</span>
                 <span class="mono sub">{meta(c)}</span>
               </span>
-              <span class="label st {status(c).cls}">{status(c).text}</span>
+              {#if c.read}<span class="seen"><Icon name="check" size={15} /><span class="sr-only">Read</span></span>{:else}<span class="label st {status(c).cls}">{status(c).text}</span>{/if}
             </a>
             {#if online && !viewer.readonly}{@render dlButton(c, dlState(c))}{/if}
           {/if}
@@ -532,15 +561,19 @@
       min-height: 100dvh;
     }
     .info .hero {
-      padding-top: 72px;
+      padding-top: 76px;
     }
-    .info :global(.cover) {
-      width: 132px;
+    .info .cover {
+      width: 148px;
     }
     /* The narrow column: Continue gets a row of its own, the rest share the next. */
     .info .go {
       flex: 1 1 100%;
       min-width: 0;
+    }
+    .info .cats {
+      flex: 1 1 0;
+      max-width: none;
     }
   }
   .linkish {
@@ -618,9 +651,10 @@
     gap: 20px;
   }
   .cover {
+    display: block;
+    overflow: hidden;
     width: 120px;
     aspect-ratio: 2 / 3;
-    object-fit: cover;
     border-radius: var(--radius-cover);
     box-shadow: var(--cover-shadow);
     background: var(--hover);
@@ -649,8 +683,8 @@
   .actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 10px;
-    padding: 14px 28px;
+    gap: 8px;
+    padding: 16px 28px;
     border-bottom: 1px solid var(--rule-soft);
   }
   .short-label {
@@ -665,6 +699,48 @@
   }
   .go {
     min-width: 240px;
+    min-height: 44px;
+  }
+  .go :global(path) {
+    fill: currentColor;
+  }
+  .cats {
+    min-width: 0;
+    max-width: 320px;
+  }
+  .cats span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .kept {
+    color: var(--accent);
+  }
+  .progress {
+    padding: 16px 28px;
+    border-bottom: 1px solid var(--rule-soft);
+  }
+  .progress dl {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px 28px;
+    margin: 14px 0 0;
+  }
+  .progress dt {
+    color: var(--faint);
+  }
+  .progress dd {
+    margin: 5px 0 0;
+    font-size: 14px;
+    color: var(--ink);
+  }
+  .waiting {
+    display: grid;
+    align-content: start;
+    gap: 12px;
+    padding: 84px 28px 0;
+  }
+  .waiting .skel {
+    height: 40px;
   }
   .desc {
     margin: 0;
@@ -734,9 +810,13 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
-    padding: 16px 28px 8px;
+    min-height: 68px;
+    padding: 12px 28px;
     border-bottom: 1px solid var(--rule);
-    margin-top: 12px;
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    background: var(--panel);
   }
   .spacer {
     flex: 1;
@@ -747,9 +827,15 @@
     padding: 0;
   }
   .chapters li {
+    /* Hundreds of rows: those out of sight are not laid out until they come near. */
+    content-visibility: auto;
+    contain-intrinsic-size: auto 60px;
     display: flex;
     align-items: center;
     border-bottom: 1px solid var(--rule-soft);
+  }
+  .chapters li:not(.gap):hover {
+    background: var(--hover);
   }
   .chapters li > .row {
     flex: 1;
@@ -807,9 +893,6 @@
     text-decoration: none;
     cursor: pointer;
   }
-  .row:hover {
-    background: var(--hover);
-  }
   .text {
     flex: 1;
     min-width: 0;
@@ -841,6 +924,10 @@
   .st.read {
     color: var(--faint);
   }
+  .seen {
+    display: flex;
+    color: var(--faint);
+  }
   .st.reading,
   .st.new {
     color: var(--accent);
@@ -850,21 +937,46 @@
       padding: 64px 16px 18px;
     }
     .cover {
-      width: 96px;
+      width: 104px;
     }
     h1 {
       font-size: 21px;
     }
     .actions,
+    .progress,
     .note,
     .bar,
     .row {
       padding-left: 16px;
       padding-right: 16px;
     }
-    /* The counts get their own line, so the chapter tools stay on one row. */
+    /* The counts and the chapter tools share one row. */
+    .bar {
+      flex-wrap: nowrap;
+      gap: 0;
+      min-height: 56px;
+      padding-top: 6px;
+      padding-bottom: 6px;
+    }
     .bar > .label:first-child {
-      flex: 1 1 100%;
+      flex: 1 1 0;
+      letter-spacing: 0;
+    }
+    .bar.picking {
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .bar.picking > .label:first-child {
+      display: none;
+    }
+    .bar .btn.icon {
+      flex-shrink: 0;
+      width: 36px;
+      border-color: transparent;
+      background: none;
+    }
+    .bar .spacer {
+      display: none;
     }
     .go {
       flex: 1 1 100%;
@@ -874,6 +986,7 @@
     .actions .btn:not(.go, .icon) {
       flex: 1 1 0;
       min-width: 0;
+      max-width: none;
       justify-content: center;
     }
     .long-label {

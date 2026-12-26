@@ -50,9 +50,25 @@ a {
   font-size: 14px;
   font-weight: 500;
   text-decoration: none;
+  white-space: nowrap;
   cursor: pointer;
+  transition:
+    background 0.12s,
+    border-color 0.12s,
+    color 0.12s;
 }
 .btn:hover {
+  background: var(--hover);
+  border-color: var(--faint);
+}
+.btn:active {
+  transform: translateY(1px);
+}
+.btn.ghost {
+  border-color: transparent;
+  background: none;
+}
+.btn.ghost:hover {
   background: var(--hover);
 }
 .btn.primary {
@@ -61,6 +77,8 @@ a {
   color: var(--accent-ink);
 }
 .btn.primary:hover {
+  background: var(--accent);
+  border-color: var(--accent);
   filter: brightness(1.08);
 }
 .btn.icon {
@@ -81,6 +99,13 @@ a {
   padding: 6px 10px;
   color: var(--muted);
 }
+.field:focus-within,
+input.field:focus,
+textarea.field:focus {
+  border-color: var(--accent);
+  outline: 0;
+  color: var(--text);
+}
 .field input,
 .field select {
   border: 0;
@@ -93,6 +118,10 @@ a {
   padding: 48px 24px;
   text-align: center;
   color: var(--muted);
+}
+.empty p {
+  max-width: 52ch;
+  margin: 0 auto 16px;
 }
 .empty h2 {
   margin: 0 0 8px;
@@ -107,6 +136,64 @@ a {
   overflow: hidden;
   clip: rect(0 0 0 0);
   white-space: nowrap;
+}
+
+/* Settings: each group in a box of its own, in one readable column. */
+.boxes {
+  display: grid;
+  gap: 16px;
+  max-width: 816px;
+  padding: 24px 28px 64px;
+}
+.boxes > section {
+  min-width: 0;
+  padding: 18px 20px;
+  border: 1px solid var(--rule-soft);
+  border-radius: 8px;
+}
+.boxes > section > :last-child {
+  margin-bottom: 0;
+}
+/* How far along something is. */
+.meter {
+  display: block;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--rule-soft);
+  overflow: hidden;
+}
+.meter > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+/* What stands in for something still loading. */
+.skel {
+  background: var(--hover);
+  border-radius: var(--radius-cover);
+  animation: skel 1.4s ease-in-out infinite;
+}
+@keyframes skel {
+  50% {
+    opacity: 0.45;
+  }
+}
+@media (max-width: 760px) {
+  .boxes {
+    gap: 12px;
+    padding: 12px 12px 32px;
+  }
+  .boxes > section {
+    padding: 16px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 /* Panels in a Sheet (Library, a series' chapter list): tabs, three-state filters, sorts, radio groups. */
@@ -200,9 +287,15 @@ a {
   padding: 16px 20px 8px;
   border-bottom: 1px solid var(--rule-soft);
 }
+/* Floated: a legend otherwise sits on its fieldset's top edge, outside the padding. */
 .sheet legend {
+  float: left;
+  width: 100%;
   padding: 0;
   margin-bottom: 8px;
+}
+.sheet legend + * {
+  clear: both;
 }
 .sheet .radio {
   display: flex;

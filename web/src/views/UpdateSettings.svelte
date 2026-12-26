@@ -1,6 +1,7 @@
 <script>
   // More → Library updates: how often the library asks its sources for new chapters, which series it asks about, and
   // which new chapters download on their own. Every change is saved at once.
+  import PageHead from "../lib/PageHead.svelte";
   import { api } from "../lib/api.js";
   import Icon from "../lib/Icon.svelte";
   import { updates, reload } from "../lib/updates.svelte.js";
@@ -87,17 +88,16 @@
   }
 </script>
 
-<header>
-  <a class="btn icon" href="/more" aria-label="Back to More"><Icon name="back" /></a>
-  <h1>Library updates</h1>
+<PageHead title="Library updates" back="/more" backLabel="Back to More">
   {#if saved}<span class="label ok" role="status">Saved</span>{/if}
-</header>
+</PageHead>
 
 {#if error}<p class="err" role="alert">{error}</p>{/if}
 
 {#if !s}
   <div class="empty" aria-busy="true">Loading…</div>
 {:else}
+  <div class="boxes">
   <section>
     <h2 class="label">Automatic updates</h2>
     <p>The library asks the sources of its online series for new chapters, and reads the library folder again.</p>
@@ -178,6 +178,7 @@
       </div>
     {/if}
   </section>
+  </div>
 {/if}
 
 {#snippet toggle(/** @type {"skip_completed"|"skip_unread"|"skip_not_started"|"smart"|"auto_download"|"download_new_only"|"download_if_caught_up"|"delete_on_mark_read"} */ key, /** @type {string} */ title, /** @type {string} */ help)}
@@ -202,19 +203,6 @@
 {/snippet}
 
 <style>
-  header {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 14px 28px;
-    border-bottom: 1px solid var(--rule);
-  }
-  h1 {
-    margin: 0;
-    font-size: 24px;
-    font-weight: 600;
-    color: var(--ink);
-  }
   .ok {
     color: var(--ok);
   }
@@ -223,11 +211,6 @@
     padding: 10px 28px;
     color: var(--bad);
     font-size: 14px;
-  }
-  section {
-    padding: 20px 28px;
-    border-bottom: 1px solid var(--rule-soft);
-    max-width: 720px;
   }
   h2 {
     margin: 0 0 12px;
@@ -320,8 +303,6 @@
     color: var(--ink);
   }
   @media (max-width: 760px) {
-    header,
-    section,
     .err {
       padding-left: 16px;
       padding-right: 16px;

@@ -1,6 +1,7 @@
 <script>
   // One source (Mihon's browse-source screen): Popular or Latest, or a search with the source's own filters, as a
   // grid of covers that grows as you scroll. Opening a series keeps what the source said about it for its page.
+  import PageHead from "../lib/PageHead.svelte";
   import { onMount } from "svelte";
   import { api, thumbUrl } from "../lib/api.js";
   import { route, navigate } from "../lib/router.svelte.js";
@@ -146,22 +147,19 @@
   }
 </script>
 
-<header>
-  <a class="btn icon" href="/browse" aria-label="Back to Browse"><Icon name="back" /></a>
-  <div class="t">
-    <h1>{source?.name ?? "Source"}</h1>
-    {#if source}<span class="label">{langName(source.lang)}</span>{/if}
-  </div>
+<PageHead title={source?.name ?? "Source"} sub={source ? langName(source.lang) : ""} back="/browse" backLabel="Back to Browse">
   <form class="find" onsubmit={submit} role="search">
     <input class="field" type="search" placeholder="Search {source?.name ?? 'this source'}" bind:value={typed} aria-label="Search this source" />
   </form>
-</header>
+  {#snippet tabs()}
 <nav class="tabs" aria-label="Lists">
   <button class={{ on: kind === "popular" }} onclick={() => pick("popular")}>Popular</button>
   {#if source?.supports_latest}<button class={{ on: kind === "latest" }} onclick={() => pick("latest")}>Latest</button>{/if}
   {#if kind === "search"}<button class="on" disabled>{query ? `“${query}”` : "Filtered"}</button>{/if}
   <button class={["filter", { lit: filtering }]} onclick={openFilters}><Icon name="filter" size={16} />Filter{#if filtering}<span class="dot" aria-label="on"></span>{/if}</button>
 </nav>
+  {/snippet}
+</PageHead>
 
 {#if mangas.length}
   <ul class="grid">
@@ -204,28 +202,6 @@
 </Sheet>
 
 <style>
-  header {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    padding: 14px 28px 14px 20px;
-    border-bottom: 1px solid var(--rule);
-  }
-  .t {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-  }
-  h1 {
-    margin: 0;
-    font-size: 22px;
-    font-weight: 600;
-    letter-spacing: -0.01em;
-    color: var(--ink);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
   .label {
     color: var(--faint);
   }
@@ -348,10 +324,6 @@
     margin-bottom: 96px;
   }
   @media (max-width: 760px) {
-    header {
-      flex-wrap: wrap;
-      padding: 12px 16px;
-    }
     .find {
       margin-left: 0;
       width: 100%;

@@ -2,6 +2,7 @@
   // Search every source at once (Mihon's global search). One row per source, its first page of results as a
   // strip of covers; series already in the library are marked and open their library page.
   // With `?migrate=<series id>` it is Mihon's migration: picking a result moves that series there (or copies it).
+  import PageHead from "../lib/PageHead.svelte";
   import { onMount, untrack } from "svelte";
   import { api, thumbUrl } from "../lib/api.js";
   import { route, navigate } from "../lib/router.svelte.js";
@@ -161,13 +162,12 @@
   {/if}
 {/snippet}
 
-<header>
-  <a class="btn icon" href={migrateId ? `/series/${migrateId}` : "/browse"} aria-label={migrateId ? "Back to the series" : "Back to Browse"}><Icon name="back" /></a>
+<PageHead title={migrateId ? "Move" : "Search"} back={migrateId ? `/series/${migrateId}` : "/browse"} backLabel={migrateId ? "Back to the series" : "Back to Browse"}>
   <form class="find" onsubmit={submit} role="search">
     <!-- svelte-ignore a11y_autofocus -->
     <input class="field" type="search" placeholder="Search all sources" bind:value={typed} aria-label="Search all sources" autofocus={!query} />
   </form>
-</header>
+</PageHead>
 {#if migrateId}
   <div class="moving">
     <Icon name="migrate" size={18} />
@@ -288,13 +288,6 @@
   }
   .help.err {
     color: var(--warn);
-  }
-  header {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    padding: 14px 28px 14px 20px;
-    border-bottom: 1px solid var(--rule);
   }
   .find {
     flex: 1;
@@ -463,8 +456,9 @@
     cursor: pointer;
   }
   @media (max-width: 760px) {
-    header {
-      padding: 12px 16px;
+    .find {
+      flex: 1 1 0;
+      min-width: 0;
     }
     .bar {
       padding: 10px 16px;

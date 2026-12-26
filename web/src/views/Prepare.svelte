@@ -1,5 +1,6 @@
 <script>
   // More → Prepare: the queue, and the folder of raw volumes to choose from (docs/PREPARE.md).
+  import PageHead from "../lib/PageHead.svelte";
   import { api } from "../lib/api.js";
   import Icon from "../lib/Icon.svelte";
   import { navigate } from "../lib/router.svelte.js";
@@ -74,10 +75,8 @@
   }
 </script>
 
-<header class="top">
-  <h1>Prepare</h1>
-  <p class="lead">Raw volumes, cut into chapters, made smaller and put in the library. The originals are only read.</p>
-</header>
+<PageHead title="Prepare" back="/more" backLabel="Back to More" />
+<p class="lead">Raw volumes, cut into chapters, made smaller and put in the library. The originals are only read.</p>
 {#if note || prepare.error}<p class="note" role="alert">{note || prepare.error}</p>{/if}
 
 {#if !prepare.loaded}
@@ -154,20 +153,14 @@
 {/if}
 
 <style>
-  .top {
-    padding: 22px 28px 14px;
-    border-bottom: 1px solid var(--rule);
-  }
-  h1 {
-    margin: 0;
-    font-size: 20px;
-    font-weight: 600;
-  }
   .lead,
   .hint {
     margin: 4px 0 0;
     font-size: 14px;
     color: var(--muted);
+  }
+  .lead {
+    padding: 14px 28px 0;
   }
   .hint {
     padding: 8px 28px;
@@ -289,7 +282,7 @@
     font-size: 12px;
   }
   @media (max-width: 760px) {
-    .top,
+    .lead,
     .note,
     .hint,
     h2.label,

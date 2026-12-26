@@ -36,7 +36,6 @@
     pause: "M8 5v14M16 5v14",
     download: "M12 4v11M7 10l5 5 5-5M5 20h14",
     downloaded: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12l3 3 5-6",
-    trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13",
     top: "M5 4h14M12 20V8M7 13l5-5 5 5",
     bottom: "M5 20h14M12 4v12M7 11l5 5 5-5",
     down: "m6 9 6 6 6-6",

@@ -9,6 +9,7 @@ publish = false
 rust-version.workspace = true
 
 [dependencies]
+tempfile.workspace = true
 tankobon-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -20,7 +21,6 @@ crc32fast = "1"
 jxl-oxide = { version = "0.12", default-features = false, features = ["image"] }
 
 [dev-dependencies]
-tempfile.workspace = true
 
 [lints]
 workspace = true
