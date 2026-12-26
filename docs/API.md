@@ -134,7 +134,7 @@ For the owner only (PREPARE.md). `path` is under the raw folder. 503 without `--
 | `GET /api/prepare/folder?path=` | `{folders, archives, pages}` |
 | `POST /api/prepare/scan` | `{path, options}` → `{scan, titles, there}`: volumes and chapters, known titles, chapters already in the library |
 | `POST /api/prepare/plan` | `{path, options}` → what each kind of page gets |
-| `POST /api/prepare/titles` | `{series, keys, every}` → `{found, titles}` from the web; `every` asks all sources |
+| `POST /api/prepare/titles` | `{series, keys, every}` → `{found, titles, unanswered}` from the web; `every` asks all sources; `unanswered` names the sites that did not answer |
 | `POST /api/prepare/titles/read` | `{text}` → titles in a pasted list or page |
 | `POST /api/prepare/analysis` | `{path, refresh}` → `{pending}` or `{analysis}`: suggested starts of a volume. Ask again until it is there |
 | `POST /api/prepare/contents` | `{path, id, signs}` → the contents page read |

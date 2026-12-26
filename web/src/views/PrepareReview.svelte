@@ -69,7 +69,9 @@
     try {
       const r = await api.prepareAsk("titles", { series: name, keys: [...new Set(volumes.flatMap((v) => v.chapters.map((c) => c.key)))], every: true });
       found = [...found.filter((f) => f.source === "Your list"), ...r.found];
-      if (!r.found.length) looked = `No titles found online for “${name}”.`;
+      const silent = r.unanswered.map((/** @type {string} */ h) => ["Wikipedia", "MangaDex", "Fandom"].find((s) => h.includes(s.toLowerCase())) ?? h);
+      if (silent.length) looked = `No answer from ${silent.join(", ")}: titles may be missing. Try again in a minute.`;
+      else if (!r.found.some((/** @type {{ titles: Record<string, string> }} */ f) => keys.some((k) => f.titles[k]))) looked = `No titles found online for “${name}”.`;
     } catch (e) {
       looked = `The titles could not be looked up: ${/** @type {Error} */ (e).message}`;
     } finally {

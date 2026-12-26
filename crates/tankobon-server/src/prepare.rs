@@ -5,7 +5,7 @@
 
 use crate::AppState;
 use crate::api::{ApiError, ApiResult, not_found, now, with_store};
-use crate::sources::{fetch, internal};
+use crate::sources::internal;
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{StatusCode, header};
@@ -37,6 +37,7 @@ pub struct Prepare {
     analyses: Mutex<HashMap<String, Option<Result<Analysis, String>>>>,
     /// One volume is looked at at a time: it takes every page's pixels.
     analysing: Arc<tokio::sync::Semaphore>,
+    lookups: crate::lookups::Lookups,
 }
 
 struct Running {
@@ -56,6 +57,7 @@ impl Prepare {
             wake: tokio::sync::Notify::new(),
             analyses: Mutex::default(),
             analysing: Arc::new(tokio::sync::Semaphore::new(1)),
+            lookups: Default::default(),
         }
     }
 
@@ -440,9 +442,11 @@ pub struct WantTitles {
 pub async fn titles(State(st): State<AppState>, Json(r): Json<WantTitles>) -> ApiResult<Json<Value>> {
     let wanted: BTreeSet<String> = r.keys.iter().filter_map(|k| k.parse::<ChapterKey>().ok()).map(|k| k.to_string()).collect();
     let series = r.series.clone();
-    let found = blocking(move || {
-        let get = |url: &str| serde_json::from_slice(&fetch(url, 16 << 20).ok()?).ok();
-        Ok(lookup(&series, &wanted, r.every, &get).into_iter().map(plain_keys).collect::<Vec<_>>())
+    let prepare = st.prepare.clone();
+    let (found, unanswered) = blocking(move || {
+        let asking = prepare.lookups.start();
+        let found = lookup(&series, &wanted, r.every, &|url| asking.get(url)).into_iter().map(plain_keys).collect::<Vec<_>>();
+        Ok((found, asking.silent()))
     })
     .await?;
     let mut merged = BTreeMap::new();
@@ -451,7 +455,7 @@ pub async fn titles(State(st): State<AppState>, Json(r): Json<WantTitles>) -> Ap
     }
     if r.every {
         // To choose between: a namesake's titles are among them. What is chosen is remembered with the job.
-        return Ok(Json(json!({ "found": found, "titles": merged })));
+        return Ok(Json(json!({ "found": found, "titles": merged, "unanswered": unanswered })));
     }
     let (series, all) = (r.series, merged.clone());
     with_store(&st, move |s| {
@@ -460,7 +464,7 @@ pub async fn titles(State(st): State<AppState>, Json(r): Json<WantTitles>) -> Ap
         s.remember_titles(&series, &all.into_iter().filter(|(k, _)| !known.contains_key(k)).collect())
     })
     .await?;
-    Ok(Json(json!({ "found": found, "titles": merged })))
+    Ok(Json(json!({ "found": found, "titles": merged, "unanswered": unanswered })))
 }
 
 /// Chapter numbers as they are written here (`012` and `12.0` are 12).

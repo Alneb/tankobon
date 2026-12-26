@@ -16,6 +16,7 @@ pub mod auth;
 pub mod cleanup;
 pub mod downloads;
 pub mod events;
+mod lookups;
 mod online;
 pub mod prepare;
 pub mod shares;

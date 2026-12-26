@@ -181,7 +181,8 @@ fn extract_titles_scored(wt: &str, wanted: &BTreeSet<String>) -> BTreeMap<String
             let key = c[1].trim_start_matches('0');
             let key = if key.is_empty() { "0" } else { key };
             let title = c[2].trim().trim_matches(|ch| ch == '\'' || ch == '"').trim();
-            if title.len() >= 2 {
+            // `style=…`: the markup of a cell with nothing in it.
+            if title.len() >= 2 && !title.starts_with('|') && !title.starts_with("style=") {
                 m.entry(key.to_string()).or_insert_with(|| title.to_string());
             }
         }
