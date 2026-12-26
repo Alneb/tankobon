@@ -101,6 +101,7 @@ class App : Application(), SingletonImageLoader.Factory {
     .components {
       add(OkHttpNetworkFetcherFactory(callFactory = { net.client }))
       add(JxlDecoder.Factory())
+      add(AvifPages.Factory())
     }
     .diskCache { DiskCache.Builder().directory(cacheDir.resolve("pictures")).maxSizeBytes(1L shl 30).build() }
     .crossfade(!Eink.on)

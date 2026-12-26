@@ -31,9 +31,12 @@ fun shrunk(width: Int, height: Int, maxWidth: Int?, maxHeight: Int?): Pair<Int, 
   return (width * by).roundToInt().coerceAtLeast(1) to (height * by).roundToInt().coerceAtLeast(1)
 }
 
+/** For the decoders in the app: each uses several cores and holds a whole page. */
+internal val PAGE_SLOTS = Semaphore(2)
+
 /** JPEG XL pages, which Android itself cannot show, decoded here with libjxl. */
 class JxlDecoder private constructor(private val source: ImageSource, private val options: Options) : Decoder {
-  override suspend fun decode(): DecodeResult = SLOTS.withPermit {
+  override suspend fun decode(): DecodeResult = PAGE_SLOTS.withPermit {
     runInterruptible {
       val bytes = source.source().use { it.readByteArray() }
       val size = JxlCoder.getSize(bytes) ?: throw IOException("not a JPEG XL picture")
@@ -47,10 +50,5 @@ class JxlDecoder private constructor(private val source: ImageSource, private va
   class Factory : Decoder.Factory {
     override fun create(result: SourceFetchResult, options: Options, imageLoader: ImageLoader): Decoder? =
       if (isJxl(result.source.source())) JxlDecoder(result.source, options) else null
-  }
-
-  private companion object {
-    /** Each uses every core and holds a whole page. */
-    val SLOTS = Semaphore(2)
   }
 }

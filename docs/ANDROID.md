@@ -49,9 +49,10 @@ refreshes as it does by itself.
 
 ## Pictures
 
-Pages come as the server has them. JPEG, PNG, WebP, GIF and AVIF are shown by Android (AVIF is why the app wants
-Android 12). JPEG XL, which Android cannot show, is decoded in the app with libjxl (`Jxl.kt`). A page is decoded at most
-half as wide again as the screen.
+Pages come as the server has them. JPEG, PNG, WebP and GIF are shown by Android. JPEG XL, which Android cannot show, is
+decoded in the app with libjxl (`Jxl.kt`), and AVIF with libavif (`Avif.kt`): Android can show it, but through the
+device's video decoder, and on some devices that garbles the page. A page is decoded at most half as wide again as the
+screen.
 
 ## Building
 

@@ -93,18 +93,17 @@ fun Look(theme: String, content: @Composable () -> Unit) {
   )
   val r = RoundedCornerShape(4.dp)
   val density = LocalDensity.current
+  val ripple = LocalRippleConfiguration.current
+  val overscroll = LocalOverscrollFactory.current
   MaterialTheme(scheme, shapes = Shapes(r, r, r, RoundedCornerShape(8.dp), RoundedCornerShape(8.dp)), typography = type) {
-    if (eink) {
+    // One call for both: another would begin the screens anew when e-ink is switched on.
+    val told = buildList {
+      add(LocalColours provides c)
+      add(LocalDensity provides if (eink) Density(density.density * EINK_SCALE, density.fontScale) else density)
       // Whatever moves or fades is drawn many times, each leaving a ghost.
-      CompositionLocalProvider(
-        LocalColours provides c,
-        LocalRippleConfiguration provides null,
-        LocalOverscrollFactory provides null,
-        LocalDensity provides Density(density.density * EINK_SCALE, density.fontScale),
-        content = content,
-      )
-    } else {
-      CompositionLocalProvider(LocalColours provides c, content = content)
+      add(LocalRippleConfiguration provides if (eink) null else ripple)
+      add(LocalOverscrollFactory provides if (eink) null else overscroll)
     }
+    CompositionLocalProvider(*told.toTypedArray(), content = content)
   }
 }

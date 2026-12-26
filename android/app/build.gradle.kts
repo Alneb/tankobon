@@ -18,7 +18,7 @@ android {
 
   defaultConfig {
     applicationId = "io.github.alneb.tankobon"
-    // Android 12 is the first that shows AVIF, which a library folder can be full of.
+    // Android 12.
     minSdk = 31
     targetSdk = 36
     versionCode = providers.gradleProperty("tankobon.code").getOrElse("1").toInt()
@@ -100,6 +100,8 @@ dependencies {
   implementation("androidx.webkit:webkit:1.14.0")
   implementation("io.coil-kt.coil3:coil-compose:3.3.0")
   implementation("io.coil-kt.coil3:coil-network-okhttp:3.3.0")
+  // libavif, by its own makers.
+  implementation("org.aomedia.avif.android:avif:1.3.0.841110fd")
   // libjxl. The two it also asks for are for views, which this app has none of.
   implementation("io.github.awxkee:jxl-coder:2.6.1") {
     exclude("com.google.android.material")

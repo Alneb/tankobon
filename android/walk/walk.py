@@ -45,6 +45,15 @@ def picture(name):
     (SHOTS / f"{shot:02d}-{name}.png").write_bytes(adb("exec-out", "screencap -p"))
 
 
+def colour():
+    """Of the page, beside what is drawn on it."""
+    w, h = map(int, re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1])
+    taken = sorted(SHOTS.glob("*.png"))[-1]
+    spot = f"40x40+{int(w * 0.08)}+{int(h * 0.7)}"
+    out = subprocess.run(["convert", taken, "-crop", spot, "-resize", "1x1!", "-depth", "8", "rgb:-"], check=True, capture_output=True).stdout
+    return tuple(out[:3])
+
+
 def see(what, seconds=25):
     end = time.time() + seconds
     while time.time() < end:
@@ -113,6 +122,7 @@ see("Start with")
 see("chapter missing")
 picture("series")
 
+first = None
 for number, kind in ((1, "jpg"), (2, "avif"), (3, "jxl"), (5, "webp")):
     step(f"read {kind}")
     for _ in range(4):
@@ -125,6 +135,10 @@ for number, kind in ((1, "jpg"), (2, "avif"), (3, "jxl"), (5, "webp")):
     see("^1 / ")
     time.sleep(0.7)
     picture(f"page-{kind}")
+    # Every first page has the same colour: a decoder that garbles shows here.
+    is_, first = colour(), first or colour()
+    if max(abs(a - b) for a, b in zip(is_, first)) > 12:
+        sys.exit(f"the {kind} page is {is_}, the first was {first}")
     # Right to left: the left side goes on.
     tap_at(0.1, 0.5)
     see("^2 / ")

@@ -143,6 +143,14 @@ class RestTest {
     assertFalse(of(0xff))
   }
 
+  @Test fun `an AVIF picture is known by its first bytes`() {
+    fun of(text: String) = isAvif(okio.Buffer().writeInt(28).writeUtf8(text))
+    assertTrue(of("ftypavif"))
+    assertTrue(of("ftypavis"))
+    assertFalse(of("ftypmp42"))
+    assertFalse(of("ftyp"))
+  }
+
   @Test fun `a page is made smaller, never larger`() {
     assertEquals(1500 to 2250, shrunk(2000, 3000, 1500, null))
     assertEquals(667 to 1000, shrunk(2000, 3000, 1500, 1000))
