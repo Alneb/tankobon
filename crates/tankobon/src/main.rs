@@ -1,6 +1,7 @@
 //! tankobon: the server and the command line.
 //!
 //!   tankobon serve [--listen ADDR] [--data DIR] [--library DIR]
+//!   tankobon import FILE.tachibk [--data DIR] [--dry-run]
 //!
 //! `--data` (or `TANKOBON_DATA`) holds the index (`tankobon.db`) and the decode cache; `--library` (or
 //! `TANKOBON_LIBRARY`, default `<data>/library`) is the folder of series tankobon owns.
@@ -19,12 +20,19 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use tankobon_server::auth::{Auth, Cidr, Proxy};
 
-const USAGE: &str = "usage: tankobon serve [--listen ADDR] [--data DIR] [--library DIR] [--bridge DIR] [--java PATH] [--flaresolverr URL]\n                      [--auth none|proxy] [--trusted-proxy CIDR]... [--full-group NAME]... [--read-group NAME]...";
+const USAGE: &str = "usage: tankobon serve [--listen ADDR] [--data DIR] [--library DIR] [--bridge DIR] [--java PATH] [--flaresolverr URL]\n                      [--auth none|proxy] [--trusted-proxy CIDR]... [--full-group NAME]... [--read-group NAME]...\n       tankobon import FILE.tachibk [--data DIR] [--dry-run]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("serve") => match serve(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("tankobon: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        Some("import") => match import(&args[1..]) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("tankobon: {e}");
@@ -40,6 +48,47 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// `tankobon import FILE.tachibk`: a Suwayomi or Mihon backup's series, categories and where you were (docs/IMPORT.md).
+fn import(args: &[String]) -> Result<(), String> {
+    let mut data = std::env::var_os("TANKOBON_DATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    let (mut file, mut dry_run) = (None, false);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--data" => data = PathBuf::from(it.next().ok_or_else(|| format!("--data needs a value\n{USAGE}"))?),
+            "--dry-run" => dry_run = true,
+            other if other.starts_with('-') => return Err(format!("unknown option {other}\n{USAGE}")),
+            path if file.is_none() => file = Some(PathBuf::from(path)),
+            other => return Err(format!("one backup at a time, not also {other}")),
+        }
+    }
+    let file = file.ok_or_else(|| format!("which backup?\n{USAGE}"))?;
+    let bytes = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let backup = tankobon_import::read(&bytes).map_err(|e| format!("{}: {e}", file.display()))?;
+    std::fs::create_dir_all(&data).map_err(|e| format!("{}: {e}", data.display()))?;
+    let mut store = tankobon_store::Store::open(&data.join("tankobon.db")).map_err(|e| e.to_string())?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    let r = store.import(&backup.categories, &backup.series, now, dry_run).map_err(|e| e.to_string())?;
+    println!("{}", if dry_run { "dry run: nothing was changed. It would import" } else { "imported" });
+    println!("  {} series ({} new), {} categories ({} new)", r.series, r.new_series, backup.categories.len(), r.new_categories);
+    println!("  {} chapters ({} new), {} newly read, {} newly bookmarked", r.chapters, r.new_chapters, r.newly_read, r.newly_bookmarked);
+    let local = backup.series.iter().filter(|s| s.source == tankobon_store::LOCAL).count();
+    if local > 0 {
+        println!("  {local} series are folders: each shows once its folder is in the library folder, under the same name");
+    }
+    let mut missing: std::collections::BTreeMap<i64, usize> = std::collections::BTreeMap::new();
+    for s in backup.series.iter().filter(|s| s.source != tankobon_store::LOCAL) {
+        if store.source(s.source).map_err(|e| e.to_string())?.is_none() {
+            *missing.entry(s.source).or_default() += 1;
+        }
+    }
+    for (id, n) in missing {
+        let name = backup.sources.get(&id).filter(|n| !n.is_empty()).map_or("a source the backup does not name", String::as_str);
+        println!("  {n} series need an extension that is not installed yet: {name} ({id})");
+    }
+    Ok(())
 }
 
 /// The sign-in settings, refused when they cannot mean what was typed.

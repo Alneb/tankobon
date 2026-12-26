@@ -1713,6 +1713,7 @@ version = "0.0.1"
 dependencies = [
  "axum",
  "tankobon-bridge",
+ "tankobon-import",
  "tankobon-server",
  "tankobon-store",
  "tokio",
@@ -1726,6 +1727,7 @@ dependencies = [
  "rquickjs",
  "serde",
  "serde_json",
+ "tankobon-core",
  "tempfile",
  "thiserror",
  "tokio",
@@ -1753,6 +1755,16 @@ dependencies = [
  "tempfile",
  "thiserror",
  "zip",
+]
+
+[[package]]
+name = "tankobon-import"
+version = "0.0.1"
+dependencies = [
+ "flate2",
+ "tankobon-core",
+ "tankobon-store",
+ "thiserror",
 ]
 
 [[package]]

@@ -9,11 +9,12 @@ publish = false
 rust-version.workspace = true
 
 [dependencies]
+tankobon-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
-flate2 = "1"
+flate2.workspace = true
 rquickjs = "0.15"
 
 [dev-dependencies]

@@ -5,11 +5,12 @@
 //! (field 101) or points to it (field 102: a URL to another `ExtensionList` file).
 
 use std::io::Read;
+use tankobon_core::proto::{Fields, ProtoError, Value, text};
 
 #[derive(Debug, thiserror::Error)]
 pub enum RepoError {
     #[error("not a valid repository index: {0}")]
-    Format(&'static str),
+    Format(#[from] ProtoError),
     #[error("could not unpack the index: {0}")]
     Gzip(std::io::Error),
 }
@@ -136,7 +137,7 @@ fn parse_extension(b: &[u8]) -> Result<RepoExtension, RepoError> {
         }
     }
     if e.pkg.is_empty() {
-        return Err(RepoError::Format("an extension without a package name"));
+        return Err(RepoError::Format(ProtoError("an extension without a package name")));
     }
     Ok(e)
 }
@@ -156,110 +157,10 @@ fn parse_source(b: &[u8]) -> Result<RepoSource, RepoError> {
     Ok(s)
 }
 
-fn text(b: &[u8]) -> String {
-    String::from_utf8_lossy(b).trim().to_owned()
-}
-
-// A minimal protobuf reader: varints and length-delimited fields, fixed ones skipped. ------------------------------
-
-enum Value<'a> {
-    Varint(u64),
-    Bytes(&'a [u8]),
-    Fixed,
-}
-
-struct Fields<'a> {
-    b: &'a [u8],
-    at: usize,
-}
-
-impl<'a> Fields<'a> {
-    fn new(b: &'a [u8]) -> Self {
-        Fields { b, at: 0 }
-    }
-
-    fn varint(&mut self) -> Result<u64, RepoError> {
-        let mut v = 0u64;
-        for shift in (0..64).step_by(7) {
-            let byte = *self.b.get(self.at).ok_or(RepoError::Format("cut off in a number"))?;
-            self.at += 1;
-            v |= u64::from(byte & 0x7f) << shift;
-            if byte & 0x80 == 0 {
-                return Ok(v);
-            }
-        }
-        Err(RepoError::Format("a number too long"))
-    }
-
-    fn take(&mut self, n: usize) -> Result<&'a [u8], RepoError> {
-        let end = self.at.checked_add(n).filter(|&e| e <= self.b.len()).ok_or(RepoError::Format("cut off in a field"))?;
-        let s = &self.b[self.at..end];
-        self.at = end;
-        Ok(s)
-    }
-}
-
-impl<'a> Iterator for Fields<'a> {
-    type Item = Result<(u64, Value<'a>), RepoError>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.at >= self.b.len() {
-            return None;
-        }
-        let step = (|| {
-            let key = self.varint()?;
-            let v = match key & 7 {
-                0 => Value::Varint(self.varint()?),
-                1 => {
-                    self.take(8)?;
-                    Value::Fixed
-                }
-                2 => {
-                    let n = usize::try_from(self.varint()?).map_err(|_| RepoError::Format("a field too long"))?;
-                    Value::Bytes(self.take(n)?)
-                }
-                5 => {
-                    self.take(4)?;
-                    Value::Fixed
-                }
-                _ => return Err(RepoError::Format("unknown wire type")),
-            };
-            Ok((key >> 3, v))
-        })();
-        if step.is_err() {
-            // Stop after an error instead of reading garbage.
-            self.at = self.b.len();
-        }
-        Some(step)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn varint(mut v: u64, out: &mut Vec<u8>) {
-        loop {
-            let b = (v & 0x7f) as u8;
-            v >>= 7;
-            if v == 0 {
-                out.push(b);
-                return;
-            }
-            out.push(b | 0x80);
-        }
-    }
-
-    fn field(n: u64, bytes: &[u8], out: &mut Vec<u8>) {
-        varint(n << 3 | 2, out);
-        varint(bytes.len() as u64, out);
-        out.extend_from_slice(bytes);
-    }
-
-    fn num(n: u64, v: u64, out: &mut Vec<u8>) {
-        varint(n << 3, out);
-        varint(v, out);
-    }
+    use tankobon_core::proto::write::{bytes as field, num, varint};
 
     #[test]
     fn a_store_with_one_extension() {

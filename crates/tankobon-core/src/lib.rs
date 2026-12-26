@@ -2,6 +2,7 @@
 
 pub mod chapter;
 pub mod comicinfo;
+pub mod proto;
 pub mod recognition;
 pub mod source;
 

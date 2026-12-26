@@ -1,0 +1,18 @@
+[package]
+name = "tankobon-import"
+description = "Reads other manga servers' backups: Suwayomi's and Mihon's .tachibk."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+rust-version.workspace = true
+
+[dependencies]
+tankobon-core.workspace = true
+tankobon-store.workspace = true
+thiserror.workspace = true
+flate2.workspace = true
+
+[lints]
+workspace = true

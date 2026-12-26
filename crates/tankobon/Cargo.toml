@@ -15,6 +15,7 @@ path = "src/main.rs"
 [dependencies]
 axum = "0.8"
 tankobon-store.workspace = true
+tankobon-import.workspace = true
 tankobon-server.workspace = true
 tankobon-bridge.workspace = true
 tokio.workspace = true
