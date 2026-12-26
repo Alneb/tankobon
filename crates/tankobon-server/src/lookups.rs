@@ -8,7 +8,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 const KEEP: Duration = Duration::from_secs(3600);
-const APART: Duration = Duration::from_millis(200);
+const APART: Duration = Duration::from_millis(400);
 const MAX_WAIT: Duration = Duration::from_secs(10);
 const MAX_BYTES: u64 = 16 << 20;
 
@@ -16,6 +16,8 @@ const MAX_BYTES: u64 = 16 << 20;
 pub struct Lookups {
     /// `None`: the site answered that it has no such page.
     answers: Mutex<HashMap<String, (Instant, Option<Value>)>>,
+    /// One question at a time, whatever the number of searches.
+    turn: Mutex<()>,
 }
 
 /// What one try gave.
@@ -54,7 +56,8 @@ impl Asking<'_> {
         if self.silent().contains(&host) {
             return None; // it will not answer the next page either
         }
-        for fallback in [3, 6, 0] {
+        let _turn = self.all.turn.lock().unwrap_or_else(PoisonError::into_inner);
+        for fallback in [3, 6, 10, 0] {
             wait(APART);
             match ask(url) {
                 Answer::Got(v) => {
@@ -127,7 +130,7 @@ mod tests {
         };
         assert_eq!(a.get_with("https://w.org/b", &never, &wait), None);
         assert_eq!(a.get_with("https://w.org/c", &never, &wait), None);
-        assert_eq!((asked.get(), a.silent().into_iter().collect::<Vec<_>>()), (3, vec!["w.org".to_owned()]));
+        assert_eq!((asked.get(), a.silent().into_iter().collect::<Vec<_>>()), (4, vec!["w.org".to_owned()]));
         // The next search tries again.
         assert_eq!(all.start().get_with("https://w.org/b", &|_| Answer::Got(None), &wait), None);
         assert!(all.start().silent().is_empty());

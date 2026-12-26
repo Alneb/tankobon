@@ -29,6 +29,8 @@
   let view = $state("reader");
   /** The page shown: at first the contents page, to compare it with what was read from it. */
   let at = $state(untrack(() => (breaks ? 0 : (analysis?.contents?.page ?? 0))));
+  /** The page whose picture has arrived. */
+  let shown = $state(-1);
   /** The contents page as corrected here. @type {Contents|null} */
   let contents = $state.raw(untrack(() => analysis?.contents ?? null));
   /** @type {"chapters"|"contents"|"suggestions"} */
@@ -218,7 +220,8 @@
       <div class="reader">
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
         <div class="stage" bind:this={stage} tabindex="0" role="group" aria-label="Page {at + 1} of {count}">
-          {#key at}<img src={src(at, 1400)} alt="Page {at + 1}" />{/key}
+          {#if shown !== at}<p class="loading" role="status">Loading page {at + 1}…</p>{/if}
+          {#key at}<img src={src(at, 1400)} alt="Page {at + 1}" onload={() => (shown = at)} />{/key}
           {#if at + 1 < count}<img class="ahead" src={src(at + 1, 1400)} alt="" />{/if}
         </div>
         <div class="bar">
@@ -645,6 +648,14 @@
   .stage:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: -2px;
+  }
+  .loading {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    margin: 0;
+    color: var(--muted);
   }
   .stage img {
     position: absolute;

@@ -23,7 +23,8 @@ pub struct Found {
 /// Looks titles up for the chapters `wanted`. Stops once all are found, unless `every` source is asked for.
 pub fn lookup(series: &str, wanted: &BTreeSet<String>, every: bool, get: Get<'_>) -> Vec<Found> {
     let mut out: Vec<Found> = Vec::new();
-    if series.trim().is_empty() {
+    let series = work_name(series);
+    if series.is_empty() {
         return out;
     }
     let done = |out: &[Found]| !every && wanted.iter().all(|k| out.iter().any(|f| f.titles.contains_key(k)));
@@ -59,6 +60,17 @@ pub fn lookup(series: &str, wanted: &BTreeSet<String>, every: bool, get: Get<'_>
 /// A pasted list ("12 - Title" on each line) or the source of a web page with one.
 pub fn from_text(text: &str) -> Titles {
     if text.contains("</") { titles_from_html(text) } else { parse_manual_titles(text) }
+}
+
+/// The work's name without its edition: chapters are listed under "One Piece", never "One Piece Definitive Edition".
+fn work_name(series: &str) -> &str {
+    let edition = crate::detect::re(
+        r"(?i)[\s:,(\[–-]+(?:(?:the|official|digital(?:ly)?|full|colou?r(?:ed)?|definitive|deluxe|perfect|complete|collector'?s|master'?s|omnibus|anniversary|\d+(?:st|nd|rd|th))\s+)*(?:edition|colou?red(?:\s+(?:comics|manga))?|omnibus)[)\]\s]*$",
+    );
+    match edition.find(series) {
+        Some(m) if m.start() > 0 => series[..m.start()].trim(),
+        _ => series.trim(),
+    }
 }
 
 fn encode(s: &str) -> String {
@@ -365,6 +377,22 @@ fn title_similar(a: &str, b: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_edition_is_looked_up_as_its_work() {
+        for (name, work) in [
+            ("One Piece Definitive Edition", "One Piece"),
+            ("One Piece - Digital Colored Comics", "One Piece"),
+            ("Hunter × Hunter Colored", "Hunter × Hunter"),
+            ("Berserk (Deluxe Edition)", "Berserk"),
+            ("Nausicaa 20th Anniversary Edition", "Nausicaa"),
+            ("Aposimz", "Aposimz"),
+            ("Blue Period", "Blue Period"),
+            ("Colored", "Colored"),
+        ] {
+            assert_eq!(work_name(name), work);
+        }
+    }
 
     #[test]
     fn manual_titles_four_digit_and_sub() {

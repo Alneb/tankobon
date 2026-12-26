@@ -547,6 +547,11 @@ pub struct PageOf {
     w: u32,
 }
 
+/// At this width and up a page is shown large: as it is, when a browser can show it. Shrinking one takes a second or
+/// more on a small server, and sending it a tenth of that.
+const LARGE: u32 = 1000;
+const SEND_WHOLE: usize = 6 << 20;
+
 /// `GET /api/prepare/page?path=&id=&w=`: a page of a volume, no wider than `w`.
 pub async fn page(State(st): State<AppState>, Query(q): Query<PageOf>) -> ApiResult<Response> {
     let path = st.prepare.path(&q.path)?;
@@ -563,14 +568,21 @@ pub async fn page(State(st): State<AppState>, Query(q): Query<PageOf>) -> ApiRes
                 let full = Volume::open(&path)?.read(&q.id)?;
                 // By content: a name can lie.
                 let kind = PageKind::sniff(&full).unwrap_or(kind);
+                if w >= LARGE && full.len() <= SEND_WHOLE && matches!(kind, PageKind::Jpeg | PageKind::Png | PageKind::Webp) {
+                    return Ok(picture(kind.mime(), full));
+                }
                 let (kind, b) = tankobon_files::thumbnail(kind, &full, w)?.map_or((kind, full), |b| (PageKind::Jpeg, b));
                 st.prepare.pages.put(&cached, &b);
                 (kind.mime(), b)
             }
         };
-        Ok(([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "private, max-age=86400")], bytes).into_response())
+        Ok(picture(mime, bytes))
     })
     .await
+}
+
+fn picture(mime: &'static str, bytes: Vec<u8>) -> Response {
+    ([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "private, max-age=86400")], bytes).into_response()
 }
 
 #[cfg(test)]
@@ -618,6 +630,11 @@ mod tests {
         }
         assert_eq!(get(&f.state, "/api/prepare/page?path=Rain/Rain%20v01.cbz&id=2.png&w=100").await.0, StatusCode::OK);
         assert!(get(&f.state, "/api/prepare/page?path=Rain/Rain%20v01.cbz&id=9.png&w=100").await.0.is_client_error());
+        // Shown large, it is the page itself.
+        assert_eq!(
+            get(&f.state, "/api/prepare/page?path=Rain/Rain%20v01.cbz&id=2.png&w=1400").await.1,
+            String::from_utf8_lossy(&page_png(2))
+        );
         assert!(get(&f.state, "/api/prepare/page?path=Rain&id=../../secret.png&w=100").await.0.is_client_error());
     }
 

@@ -138,7 +138,7 @@ For the owner only (PREPARE.md). `path` is under the raw folder. 503 without `--
 | `POST /api/prepare/titles/read` | `{text}` → titles in a pasted list or page |
 | `POST /api/prepare/analysis` | `{path, refresh}` → `{pending}` or `{analysis}`: suggested starts of a volume. Ask again until it is there |
 | `POST /api/prepare/contents` | `{path, id, signs}` → the contents page read |
-| `GET /api/prepare/page?path=&id=&w=` | a page, no wider than `w` |
+| `GET /api/prepare/page?path=&id=&w=` | a page, no wider than `w`; from 1000 up, the page as it is when a browser can show it |
 | `POST /api/prepare/jobs` | `{path, options}` → 201 `{id}` |
 | `POST /api/prepare/jobs/{id}/pause`, `resume`, `restart` | 204, or 409 when it is in no state for that |
 | `DELETE /api/prepare/jobs/{id}` | 204; finished chapters stay |
