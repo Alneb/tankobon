@@ -143,11 +143,30 @@ pub async fn refresh(State(st): State<AppState>, Path(id): Path<i64>) -> ApiResu
 }
 
 /// An online series' cover, through its source (and the same cache as Browse), when the index has an address for it.
+/// Some sources' addresses stop working after a while (signed ones), so when one does, the source is asked for the series
+/// again, at most as often as its answers are remembered.
 pub(crate) async fn cover(st: &AppState, id: i64, width: u32) -> ApiResult<(String, Vec<u8>)> {
     let r = with_store(st, move |s| s.remote_series(id)).await?.ok_or_else(|| not_found("cover"))?;
     let url = r.thumbnail_url.ok_or_else(|| not_found("cover"))?;
     // The browse grid asks for widths up to 800; the same key means a cover seen there is not fetched again.
-    crate::sources::source_cover(st, r.source, url, width.min(800)).await
+    let width = width.min(800);
+    let failed = match crate::sources::source_cover(st, r.source, url.clone(), width).await {
+        Ok(cover) => return Ok(cover),
+        Err(e) => e,
+    };
+    let manga = RemoteManga {
+        url: r.url,
+        title: r.title,
+        memo: r.memo.as_deref().and_then(|m| serde_json::from_str(m).ok()),
+        thumbnail_url: Some(url.clone()),
+        initialized: true,
+        ..RemoteManga::default()
+    };
+    let Ok(up) = ask_series(st, r.source, &manga, false).await else { return Err(failed) };
+    let Some(new) = nonempty(&up.manga.thumbnail_url).filter(|n| *n != url) else { return Err(failed) };
+    let keep = new.clone();
+    with_store(st, move |s| s.set_thumbnail(id, &keep)).await?;
+    crate::sources::source_cover(st, r.source, new, width).await
 }
 
 /// The pages of an online chapter as its source lists them, remembered for [`answers::PAGES`] (image addresses can

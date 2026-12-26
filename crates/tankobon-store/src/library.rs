@@ -392,6 +392,12 @@ impl Store {
         Ok(first.map(|f| (dir, CoverSource::FirstPage(f))))
     }
 
+    /// Where an online series' cover is now.
+    pub fn set_thumbnail(&self, series_id: i64, url: &str) -> Result<(), StoreError> {
+        self.conn.execute("UPDATE series SET thumbnail_url = ?2 WHERE id = ?1 AND source != 0", params![series_id, url])?;
+        Ok(())
+    }
+
     /// Any series' folder and its first chapter on disk, for a cover found on disk (an online series' downloads).
     pub fn disk_cover(&self, series_id: i64) -> Result<Option<(String, Option<String>)>, StoreError> {
         Ok(self

@@ -214,8 +214,10 @@ export function widthFor(css) {
 export const thumbUrl = (source, url, css = 180) =>
   url ? `${base}/api/sources/${source}/thumb?w=${Math.min(800, widthFor(css))}&url=${encodeURIComponent(url)}` : "";
 
+/** Raised when covers are picked differently, so that browsers let go of the ones they keep. */
+const COVERS = 2;
 /** @param {number|string} id @param {number} [css] */
-export const coverUrl = (id, css = 180) => `${base}/api/series/${id}/cover?w=${widthFor(css)}`;
+export const coverUrl = (id, css = 220) => `${base}/api/series/${id}/cover?w=${widthFor(css)}&v=${COVERS}`;
 
 /** @param {number|string} chapter @param {number} n @param {boolean} [crop] cut plain margins on the server */
 export const pageUrl = (chapter, n, crop = false) =>
