@@ -17,7 +17,11 @@ Source: https://github.com/Suwayomi/Suwayomi-Server at `4081b05f02456ec099c85127
 KCEF (Chromium) is a compile-only dependency: the WebView classes compile, but nothing ships it, so an extension that
 opens a WebView fails with the `webview` error instead of starting a browser.
 
-To update: copy the same paths from a newer commit, keep the stand-ins, rebuild (`./gradlew dist`), run the sidecar
+`android-jar` (the Android API stubs) holds the classes that code does *not* implement, so the two must match. Upstream replaces
+version 1.0.0 in place on its `android-jar` branch; `settings.gradle.kts` therefore names a commit of that branch, the last one
+before the vendored code.
+
+To update: copy the same paths from a newer commit, move `android-jar` to the commit of the same time, keep the stand-ins, rebuild (`./gradlew dist`), run the sidecar
 check.
 
 ## Changes made after vendoring (2026-12-21)

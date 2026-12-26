@@ -2,6 +2,7 @@
 //!
 //!   tankobon serve [--listen ADDR] [--data DIR] [--library DIR] [--raw DIR]
 //!   tankobon import FILE.tachibk [--data DIR] [--dry-run]
+//!   tankobon health [ADDR]
 //!
 //! `--data` (or `TANKOBON_DATA`) holds the index (`tankobon.db`) and the decode cache; `--library` (or
 //! `TANKOBON_LIBRARY`, default `<data>/library`) is the folder of series tankobon owns.
@@ -22,7 +23,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use tankobon_server::auth::{Auth, Cidr, Proxy};
 
-const USAGE: &str = "usage: tankobon serve [--listen ADDR] [--data DIR] [--library DIR] [--raw DIR]\n                      [--bridge DIR] [--java PATH] [--flaresolverr URL]\n                      [--auth none|proxy] [--trusted-proxy CIDR]... [--full-group NAME]... [--read-group NAME]...\n       tankobon import FILE.tachibk [--data DIR] [--dry-run]";
+const USAGE: &str = "usage: tankobon serve [--listen ADDR] [--data DIR] [--library DIR] [--raw DIR]\n                      [--bridge DIR] [--java PATH] [--flaresolverr URL]\n                      [--auth none|proxy] [--trusted-proxy CIDR]... [--full-group NAME]... [--read-group NAME]...\n       tankobon import FILE.tachibk [--data DIR] [--dry-run]\n       tankobon health [ADDR]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -35,6 +36,13 @@ fn main() -> ExitCode {
             }
         },
         Some("import") => match import(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("tankobon: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        Some("health") => match health(args.get(1).map_or("127.0.0.1:4567", String::as_str)) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("tankobon: {e}");
@@ -91,6 +99,39 @@ fn import(args: &[String]) -> Result<(), String> {
         println!("  {n} series need an extension that is not installed yet: {name} ({id})");
     }
     Ok(())
+}
+
+/// Whether a server answers at `addr`: for a container's health check, which has no curl.
+fn health(addr: &str) -> Result<(), String> {
+    use std::io::{Read, Write};
+    let wait = Some(std::time::Duration::from_secs(4));
+    let ask = || -> std::io::Result<String> {
+        let mut s = std::net::TcpStream::connect(addr)?;
+        s.set_read_timeout(wait)?;
+        s.set_write_timeout(wait)?;
+        s.write_all(b"GET /health HTTP/1.0\r\n\r\n")?;
+        let mut got = String::new();
+        s.take(4096).read_to_string(&mut got)?;
+        Ok(got)
+    };
+    let got = ask().map_err(|e| format!("{addr}: {e}"))?;
+    if got.split(' ').nth(1) == Some("200") { Ok(()) } else { Err(format!("{addr} answered: {}", got.lines().next().unwrap_or(""))) }
+}
+
+/// Waits for Ctrl-C or, from a service manager or a container, SIGTERM.
+async fn told_to_stop() {
+    use tokio::signal::unix::{SignalKind, signal};
+    match signal(SignalKind::terminate()) {
+        Ok(mut term) => {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = term.recv() => {}
+            }
+        }
+        Err(_) => {
+            let _ = tokio::signal::ctrl_c().await;
+        }
+    }
 }
 
 /// The sign-in settings, refused when they cannot mean what was typed.
@@ -200,12 +241,20 @@ fn serve(args: &[String]) -> Result<(), String> {
         let listener = tokio::net::TcpListener::bind(&listen).await.map_err(|e| format!("{listen}: {e}"))?;
         eprintln!("tankobon {} listening on http://{listen}", env!("CARGO_PKG_VERSION"));
         // The peer's address is what `--trusted-proxy` checks.
-        axum::serve(listener, tankobon_server::router(state).into_make_service_with_connect_info::<std::net::SocketAddr>())
-            .with_graceful_shutdown(async {
-                let _ = tokio::signal::ctrl_c().await;
-            })
-            .await
-            .map_err(|e| e.to_string())
+        let (tell, mut told) = tokio::sync::watch::channel(false);
+        let server = axum::serve(listener, tankobon_server::router(state).into_make_service_with_connect_info::<std::net::SocketAddr>())
+            .with_graceful_shutdown(async move {
+                told_to_stop().await;
+                let _ = tell.send(true);
+            });
+        tokio::select! {
+            r = async { server.await } => r.map_err(|e| e.to_string()),
+            // Open pages listen for events without end: they do not hold the server back for long.
+            () = async {
+                let _ = told.wait_for(|t| *t).await;
+                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            } => Ok(()),
+        }
     })
 }
 

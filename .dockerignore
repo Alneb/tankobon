@@ -1,0 +1,9 @@
+.git
+docs
+scratch
+target
+web/node_modules
+web/dist
+bridge/build
+bridge/.gradle
+bridge/.kotlin

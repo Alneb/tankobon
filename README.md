@@ -2,7 +2,7 @@
 
 A self-hosted manga server, written in Rust, with a web reader of its own.
 
-> **Status: early.** Everything below works, but it has not been used for long yet, and there is no container image.
+> **Status: early.** Everything below works, but it has not been used for long yet.
 
 What it is:
 
@@ -16,6 +16,10 @@ What it is:
 - **Prepares raw volumes**: turns a folder of scanned volumes into per-chapter CBZs with JPEG XL pages, chapter
   titles and boundaries reviewed before anything is written ([docs/PREPARE.md](docs/PREPARE.md)).
 - **JPEG XL and AVIF pages** everywhere: sent as they are to clients that read them, decoded on the server for the rest.
+
+## Running
+
+[docs/INSTALL.md](docs/INSTALL.md) has the container image, with everything it needs.
 
 ## Building
 
