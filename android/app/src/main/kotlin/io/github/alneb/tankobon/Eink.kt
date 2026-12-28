@@ -1,6 +1,5 @@
 package io.github.alneb.tankobon
 
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -10,31 +9,13 @@ import android.view.View
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import org.openink.screen.EinkScreen
+import org.openink.screen.UpdateModes
 
-/** What an e-ink screen needs besides its look. The calls are those of BOOX's own framework, found by name, and nothing
- *  happens where they are missing; other e-ink screens refresh by themselves. The numbers are the framework's update
- *  modes: the low four bits name the waveform, the rest are flags. */
+/** What an e-ink screen needs besides its look, and when. How it is reached is openink's business (org.openink.screen). */
 object Eink {
-  /** REGAL: takes most ghosts away without the black flash. */
-  const val CALM = 6
-
-  /** GC16, the whole screen, waited for: the black flash that takes every ghost away. */
-  const val FULL = 0x62
-
-  /** A2 with dither: fast and coarse, for something that moves. */
-  const val FAST = 0x904
-
-  /** The screen's helper, on a BOOX. */
-  private val helper: Class<*>? = try {
-    @SuppressLint("PrivateApi")
-    Class.forName("android.onyx.ViewUpdateHelper")
-  } catch (_: ReflectiveOperationException) {
-    null
-  } catch (_: LinkageError) {
-    null
-  }
-
-  val boox = helper != null
+  /** BOOX's own framework is here. */
+  val boox = runCatching { Class.forName("android.onyx.ViewUpdateHelper") }.isSuccess
 
   /** A device known to have an e-ink screen. */
   val known = boox || Build.MANUFACTURER.orEmpty().lowercase() in setOf("onyx", "boyue", "bigme", "meebook")
@@ -49,64 +30,40 @@ object Eink {
     else -> known
   }
 
-  /** What the helper lets this app do. Newer BOOX firmware hides it from apps that are not on its own list. */
-  enum class Access { NONE, HIDDEN, OPEN }
+  /** Newer BOOX firmware hides its fast line from apps that are not on its own list. */
+  fun hidden(c: Context) = EinkScreen.get(c).way() == EinkScreen.Way.BOOX_HIDDEN
 
-  val access: Access by lazy {
-    when {
-      helper == null -> Access.NONE
-      runCatching { helper!!.getMethod("applyGCOnce") }.isSuccess -> Access.OPEN
-      else -> Access.HIDDEN
-    }
-  }
-
-  private fun helped(name: String, vararg with: Pair<Class<*>, Any>): Boolean = try {
-    helper?.getMethod(name, *with.map { it.first }.toTypedArray())?.invoke(null, *with.map { it.second }.toTypedArray())
-    helper != null
-  } catch (_: ReflectiveOperationException) {
-    false
-  } catch (_: LinkageError) {
-    false
-  }
-
-  private fun refresh(view: View, mode: Int) {
-    try {
-      View::class.java.getMethod("refreshScreen", Int::class.javaPrimitiveType).invoke(view, mode)
-    } catch (_: ReflectiveOperationException) {
-      view.invalidate()
-    } catch (_: LinkageError) {
-      view.invalidate()
-    }
-  }
+  private fun refresh(view: View) = EinkScreen.get(view.context).refresh(view, UpdateModes.CALM)
 
   private val calm = Pace(5_000)
 
   /** After another screen or a scroll. Often is worse than a faint ghost, so at most every five seconds. */
   fun settle(view: View) {
-    if (on && calm.may(SystemClock.elapsedRealtime())) view.postDelayed({ refresh(view, CALM) }, DRAWN_MS)
+    if (on && calm.may(SystemClock.elapsedRealtime())) view.postDelayed({ refresh(view) }, DRAWN_MS)
   }
 
   /** After a turned page, which is a whole new screen: always, once it is drawn. */
   fun turned(view: View) {
     if (!on) return
     calm.now(SystemClock.elapsedRealtime())
-    view.postDelayed({ refresh(view, CALM) }, DRAWN_MS)
+    view.postDelayed({ refresh(view) }, DRAWN_MS)
+  }
+
+  /** Another screen altogether, as the reader opened or shut: one flash, or the last one shines through. */
+  fun arrived(view: View) {
+    if (!on) return
+    calm.now(SystemClock.elapsedRealtime())
+    EinkScreen.get(view.context).arrived(view)
   }
 
   /** The flashing one, only when the person asks for it. */
-  fun clear(view: View) {
-    if (helped("applyGCOnce") && helped("repaintEverything")) view.invalidate() else refresh(view, FULL)
-  }
+  fun clear(view: View) = EinkScreen.get(view.context).clean(view)
 
   /** While something scrolls the screen draws fast and coarse, then properly again. */
   fun moving(view: View, moves: Boolean) {
     if (!on) return
-    if (moves) {
-      helped("applyTransientUpdate", Int::class.javaPrimitiveType!! to FAST)
-    } else {
-      helped("clearTransientUpdate", Boolean::class.javaPrimitiveType!! to false)
-      settle(view)
-    }
+    EinkScreen.get(view.context).moving(moves)
+    if (!moves) turned(view)
   }
 
   /** Asks the BOOX to put this app on its list, and starts it again, as the list is read when an app starts. It is a

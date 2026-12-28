@@ -308,6 +308,10 @@ private fun Reader(nav: Nav, page: SeriesPage, reel: Reel, spot: Spot.Read, chan
   }
   BackCloses(bars) { bars = false }
   BackCloses(pen.on) { pen.on = false }
+  // What the bars, the settings or the pen's bar leave behind.
+  val lies = bars || settings || pen.on
+  val lay = remember { booleanArrayOf(false) }
+  LaunchedEffect(lies) { if (lay[0] && !lies) Eink.turned(view); lay[0] = lies }
   QuickLine(pen)
 
   val ground = when (prefs.ground) {

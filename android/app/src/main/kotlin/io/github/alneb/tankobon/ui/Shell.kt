@@ -152,6 +152,9 @@ private fun Inside(toUpdates: MutableStateFlow<Boolean>) {
   BackHandler(nav.stack.size == 1 && nav.stack[0] != Spot.At(Home.LIBRARY)) { nav.home(Home.LIBRARY) }
   val place = nav.stack.last()
   if (place !is Spot.Read) Arrived(place)
+  val view = androidx.compose.ui.platform.LocalView.current
+  // Pages full of ink on one side, covers on the other.
+  LaunchedEffect(place is Spot.Read) { Eink.arrived(view) }
   // Each keeps how far it was scrolled, for as long as it is in the stack.
   val held = rememberSaveableStateHolder()
   val key = if (place is Spot.Read) "read ${place.opened}" else "${nav.stack.lastIndex} $place"

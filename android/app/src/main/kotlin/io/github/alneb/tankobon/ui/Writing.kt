@@ -62,13 +62,13 @@ import io.github.alneb.tankobon.Chapter
 import io.github.alneb.tankobon.ChapterNotes
 import io.github.alneb.tankobon.Eink
 import io.github.alneb.tankobon.Leaf
-import io.github.alneb.tankobon.QuickInk
 import io.github.alneb.tankobon.SeriesPage
 import io.github.alneb.tankobon.Stroke
 import io.github.alneb.tankobon.WHOLE
 import io.github.alneb.tankobon.touched
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import org.openink.screen.EinkScreen
 
 /** Black, red, blue. */
 private val INKS = listOf(0xff111111.toInt() to "Black", 0xffc62828.toInt() to "Red", 0xff1d4ed8.toInt() to "Blue")
@@ -101,7 +101,7 @@ fun onScreen(leaf: Leaf, shapes: List<Float>, from: Offset, all: Size, rtl: Bool
 }
 
 /** The pen, the same over all chapters in the reader. */
-class Pen(private val app: App, view: View) {
+class Pen(private val app: App, private val view: View) {
   /** The pages are written on now, not turned by a tap. */
   var on by mutableStateOf(false)
   var erasing by mutableStateOf(false)
@@ -114,7 +114,9 @@ class Pen(private val app: App, view: View) {
   /** Goes up when the picture changed otherwise than by the pen's own line, which the BOOX must be told. */
   var changed by mutableIntStateOf(0)
   var moving by mutableStateOf(false)
-  val quick = if (Eink.on) QuickInk.on(view) else null
+  /** The line the e-ink screen draws by itself; null where it cannot, which may change once the ROM's service has answered. */
+  val quick: org.openink.screen.QuickLine? get() = line ?: if (Eink.on) EinkScreen.get(view.context).line(view)?.also { line = it } else null
+  private var line: org.openink.screen.QuickLine? = null
 
   /** When it was last near: a hand lies on the screen then. */
   var nearAt = Long.MIN_VALUE / 2
@@ -147,7 +149,7 @@ class Desk(private val app: App, private val series: SeriesPage, private val cha
   private var drawn by mutableIntStateOf(0)
 
   /** That line for the app to draw: nothing while a BOOX's screen draws it. */
-  fun line(page: Int): List<Int> = if (drawn >= 0 && page == lineOn && pen.quick?.on != true) points else emptyList()
+  fun line(page: Int): List<Int> = if (drawn >= 0 && page == lineOn && pen.quick?.on() != true) points else emptyList()
   private val before = ArrayDeque<Pair<Int, List<Stroke>>>()
   var undoes by mutableStateOf(false)
     private set
@@ -171,7 +173,7 @@ class Desk(private val app: App, private val series: SeriesPage, private val cha
     lineOn = at.page
     points += x
     points += y
-    if (pen.quick?.on != true) drawn++
+    if (pen.quick?.on() != true) drawn++
   }
 
   fun finish() {
@@ -328,7 +330,7 @@ fun QuickLine(pen: Pen) {
     val a = pen.area
     if (!front || !pen.on || pen.erasing || pen.moving || a == null || a.isEmpty) return@LaunchedEffect
     delay(DRAWN_MS)
-    quick.start(intArrayOf(a.left.toInt(), a.top.toInt(), a.right.toInt(), a.bottom.toInt()), (pen.width * pen.pageWidth / WHOLE).coerceAtLeast(1f), pen.colour)
+    quick.start(intArrayOf(a.left.toInt(), a.top.toInt(), a.right.toInt(), a.bottom.toInt()), intArrayOf(), 0, (pen.width * pen.pageWidth / WHOLE).coerceAtLeast(1f), floatArrayOf(), pen.colour)
   }
 }
 

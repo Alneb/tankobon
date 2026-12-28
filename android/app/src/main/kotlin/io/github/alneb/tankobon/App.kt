@@ -61,6 +61,8 @@ class App : Application(), SingletonImageLoader.Factory {
     super.onCreate()
     // Read before the first screen: it says whether this is an e-ink one.
     prefs.eink
+    // The ROM's screen service is looked for in the background: known by the first page.
+    if (Eink.on) org.openink.screen.EinkScreen.get(this)
     val notices = getSystemService(NotificationManager::class.java)
     notices.createNotificationChannel(NotificationChannel(NEW, "New chapters", NotificationManager.IMPORTANCE_DEFAULT))
     notices.createNotificationChannel(NotificationChannel(FETCHING, "Chapters coming to this device", NotificationManager.IMPORTANCE_LOW))

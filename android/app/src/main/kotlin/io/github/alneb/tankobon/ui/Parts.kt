@@ -413,7 +413,7 @@ fun Paging(list: ScrollableState, modifier: Modifier = Modifier, by: suspend (In
 @Composable
 fun Arrived(key: Any?) {
   val view = LocalView.current
-  LaunchedEffect(key) { Eink.settle(view) }
+  LaunchedEffect(key) { Eink.turned(view) }
 }
 
 @Composable

@@ -119,7 +119,7 @@ fun SettingsScreen(nav: Nav) {
       if (!Eink.on) Choice("Colours", listOf("system" to "As the device", "light" to "Light", "dark" to "Dark"), p.theme) { p.theme = it }
       Choice("E-ink screen", listOf("auto" to if (Eink.known) "Automatic (on)" else "Automatic (off)", "on" to "On", "off" to "Off"), p.eink) { p.eink = it }
       Small("Black on white, nothing that moves, and refreshes against ghosts.", Modifier.padding(horizontal = 16.dp), lines = 2)
-      if (Eink.on && Eink.access == Eink.Access.HIDDEN) {
+      if (Eink.on && Eink.hidden(LocalContext.current)) {
         Line("Let tankobon use the fast refresh", "Your BOOX keeps it for the apps on its own list", pic = Pic.UPDATES, onClick = { ask = true })
       }
       Label("Reading")

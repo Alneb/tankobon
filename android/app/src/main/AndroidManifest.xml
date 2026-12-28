@@ -11,6 +11,10 @@
   <!-- A newer version of the app, when the person asks for it (AppUpdate.kt); no store publishes it. -->
   <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:ignore="RequestInstallPackagesPolicy" />
 
+  <!-- On our own ROM: the pen's line and the refresh, by its service. Nowhere else does it exist. -->
+  <uses-permission android:name="org.openink.permission.SCREEN" />
+  <queries><provider android:authorities="org.openink.sys.screen" /></queries>
+
   <!-- No backup: the sign-in is this phone's own, and the rest is on the server. Plain http is for a server at home. -->
   <application
     android:name=".App"
