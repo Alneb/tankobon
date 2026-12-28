@@ -54,7 +54,8 @@ public final class OnyxScreen {
     /** @return whether the screen was told */
     public boolean run(ScreenCall c) {
         switch (c.op) {
-            case REFRESH: return refresh(c);
+            // The driver knows DU, GC16, A2 and AUTO by themselves; any other kind it ignores unless it comes with a picture.
+            case REFRESH: return alone(c.mode) ? refresh(c) : tell("repaintEverything", c.mode);
             case CLEAN: return tell("applyGCOnce") && tell("repaintEverything");
             case MOVING: return moving = tell("applyTransientUpdate", c.mode);
             case STEADY:
@@ -74,6 +75,12 @@ public final class OnyxScreen {
     public void reset() {
         if (begun) end();
         if (moving) run(ScreenCall.plain(ScreenCall.Op.STEADY));
+    }
+
+    /** Whether Boox's driver acts on this kind without a new picture (its 0x700c; waveforms 1, 2, 4 and 5 = AUTO). */
+    static boolean alone(int mode) {
+        int waveform = mode & 0xF;
+        return waveform == 1 || waveform == 2 || waveform == 4 || waveform == 5;
     }
 
     /** The view's own refresh, which Boox leaves open to apps that are not on its list. */
@@ -149,15 +156,16 @@ public final class OnyxScreen {
     }
 
     private Method method(String name, Class<?>... types) {
-        // No two of the calls used share a name, so the name is the key.
-        if (found.containsKey(name)) return found.get(name);
+        // Of the calls used only repaintEverything comes twice, with and without a kind: the name and the count are the key.
+        String key = name + types.length;
+        if (found.containsKey(key)) return found.get(key);
         Method m;
         try {
             m = helper.getMethod(name, types);
         } catch (NoSuchMethodException | LinkageError e) {
             m = null;
         }
-        found.put(name, m);
+        found.put(key, m);
         return m;
     }
 }

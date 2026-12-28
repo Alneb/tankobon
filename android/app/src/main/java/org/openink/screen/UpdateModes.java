@@ -2,7 +2,7 @@ package org.openink.screen;
 
 /** The update modes apps need, as Boox's EINK_* number: the low four bits name the waveform, the rest are flags. */
 public final class UpdateModes {
-    /** REGAL: takes most ghosts away without the black flash. */
+    /** REGAL: takes most ghosts away without the black flash. Boox can only do it for the whole screen, with a new picture. */
     public static final int CALM = 6;
     /** GC16, the whole rectangle, waited for: the black flash that takes every ghost away. */
     public static final int FULL = 0x62;

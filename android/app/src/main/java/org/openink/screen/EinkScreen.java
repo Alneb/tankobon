@@ -62,7 +62,7 @@ public final class EinkScreen {
     /** What the view shows, drawn again with one of {@link UpdateModes}. Call it once the view has drawn. */
     public void refresh(View view, int mode) {
         Rect r = new Rect();
-        if (service != null && view.getGlobalVisibleRect(r) && !r.isEmpty()) {
+        if ((service != null || onyx != null && onyx.open()) && view.getGlobalVisibleRect(r) && !r.isEmpty()) {
             // getGlobalVisibleRect is the window's: the window may not start at the screen's corner.
             int[] window = new int[2], screen = new int[2];
             view.getLocationInWindow(window);
