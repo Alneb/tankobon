@@ -29,6 +29,18 @@ pub fn jxl_to_jpeg(jxl: &[u8], max_width: Option<u32>) -> Result<Vec<u8>, FilesE
     jpeg(img, JPEG_QUALITY)
 }
 
+/// JXL bytes → a PNG in greys, no wider than `max_width`: exact, and the quickest to open on an e-ink reader, whose
+/// screen has nothing but greys.
+pub fn jxl_to_grey_png(jxl: &[u8], max_width: Option<u32>) -> Result<Vec<u8>, FilesError> {
+    let dec = jxl_oxide::integration::JxlDecoder::new(Cursor::new(jxl)).map_err(|e| err(&e))?;
+    let mut g = decode_checked(dec)?.into_luma8();
+    if let Some(mw) = max_width.filter(|w| *w > 0 && *w < g.width()) {
+        let nh = (u64::from(g.height()) * u64::from(mw) / u64::from(g.width())).max(1);
+        g = image::imageops::resize(&g, mw, u32::try_from(nh).unwrap_or(g.height()), image::imageops::FilterType::CatmullRom);
+    }
+    png(&DynamicImage::ImageLuma8(g))
+}
+
 /// A cover-sized JPEG of a page: `None` when the page is already small enough to send as it is, or is a format
 /// not decoded here (AVIF, GIF: browsers show those, and they are rarely covers).
 pub fn thumbnail(kind: PageKind, bytes: &[u8], width: u32) -> Result<Option<Vec<u8>>, FilesError> {
@@ -361,6 +373,17 @@ mod tests {
     #[test]
     fn garbage_is_an_error_not_a_panic() {
         assert!(matches!(jxl_to_jpeg(b"not a jxl", None), Err(FilesError::Decode(_))));
+        assert!(matches!(jxl_to_grey_png(b"not a jxl", None), Err(FilesError::Decode(_))));
+    }
+
+    #[test]
+    fn a_real_jxl_becomes_a_png_in_greys() {
+        let jxl = include_bytes!("../tests/data/page.jxl");
+        let read = |b: &[u8]| image::load_from_memory_with_format(b, image::ImageFormat::Png).expect("png");
+        let full = read(&jxl_to_grey_png(jxl, None).expect("decode"));
+        let small = read(&jxl_to_grey_png(jxl, Some(32)).expect("decode"));
+        assert_eq!((full.color(), small.width()), (image::ColorType::L8, 32));
+        assert_eq!(read(&jxl_to_grey_png(jxl, Some(9000)).expect("decode")).width(), full.width(), "never larger");
     }
 
     #[test]

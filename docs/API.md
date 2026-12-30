@@ -28,7 +28,7 @@ Apps made for Suwayomi use [its API](#suwayomis-api) instead. Who may ask for wh
 | `PUT /api/series/{id}/reader` | the reader's options for this series, any small JSON object |
 | `PUT /api/series/{id}/chapter-view` | how this series' chapter list is filtered and sorted, a small JSON object the web UI owns (returned as `series.chapter_view`) |
 | `GET /api/chapters/{id}/pages` | `{series, count, pages: [names]}`; a chapter not on disk is read online: `{series, count, online: true}` (the page list is remembered 30 minutes) |
-| `GET /api/chapters/{id}/pages/{n}?w=&crop=1` | page `n` (0-based); see below. `crop=1` cuts plain margins (decoded on the server, sent as JPEG, cached; a page with nothing to cut goes out as usual). Online pages come through the source once, then from a 512 MB disk cache |
+| `GET /api/chapters/{id}/pages/{n}?w=&crop=1&as=grey` | page `n` (0-based); see below. `as=grey` sends a JPEG XL page as a PNG in greys, for e-ink readers. `crop=1` cuts plain margins (decoded on the server, sent as JPEG, cached; a page with nothing to cut goes out as usual). Online pages come through the source once, then from a 512 MB disk cache |
 | `PUT /api/chapters/{id}/progress` | `{page, finished, seconds?, incognito?}`: where you are; `finished` marks it read; `seconds` adds reading time (at most 600 a save); `incognito` keeps the page and read mark but leaves History alone |
 | `POST /api/chapters/read` | `{ids, read}`: mark chapters read or unread (unread forgets the page) |
 | `PUT /api/chapters/{id}/bookmark` | `{on}` |

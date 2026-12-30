@@ -168,6 +168,9 @@ pub struct Width {
     /// `crop=1`: cut the page's plain margins (decoded on the server, cached as JPEG).
     #[serde(default)]
     crop: u8,
+    /// `as=grey`: a JXL page as a PNG in greys, for e-ink readers.
+    #[serde(default, rename = "as")]
+    form: Option<String>,
 }
 
 impl Width {
@@ -298,6 +301,9 @@ pub async fn page(
     if q.crop == 1 {
         return send_cropped(&st, page, &path, n, q.w, &headers).await;
     }
+    if q.form.as_deref() == Some("grey") && page.kind == PageKind::Jxl {
+        return send_decoded(&st, page, &path, n, q.w, Decoded::Grey).await;
+    }
     send_page(&st, page, &path, n, q.w, &headers).await
 }
 
@@ -351,22 +357,48 @@ async fn send_page(
         return Ok(([(header::CONTENT_TYPE, page.kind.mime()), (header::CACHE_CONTROL, cache), (header::VARY, "Accept")], page.bytes)
             .into_response());
     }
+    send_decoded(st, page, chapter, n, width, Decoded::Jpeg).await
+}
+
+/// What a JXL page is decoded to.
+#[derive(Clone, Copy, PartialEq)]
+enum Decoded {
+    Jpeg,
+    Grey,
+}
+
+/// A JXL page in another format; decoded once, then from the disk cache.
+async fn send_decoded(
+    st: &AppState,
+    page: Page,
+    chapter: &std::path::Path,
+    n: usize,
+    width: Option<u32>,
+    to: Decoded,
+) -> ApiResult<Response> {
+    let (mime, variant) = match to {
+        Decoded::Jpeg => ("image/jpeg", ""),
+        Decoded::Grey => ("image/png", "grey"),
+    };
     let width = width.map(|w| w.clamp(64, 4096));
-    let cache_path = st.decoded.path_for(chapter, n, width);
+    let cache_path = st.decoded.path_for_variant(chapter, n, width, variant);
     let decoded = st.decoded.clone();
     let permit = st.decode_slots.clone().acquire_owned().await.map_err(|e| ApiError(StatusCode::SERVICE_UNAVAILABLE, e.to_string()))?;
-    let jpeg = tokio::task::spawn_blocking(move || {
+    let bytes = tokio::task::spawn_blocking(move || {
         let _permit = permit;
         if let Some(b) = decoded.get(&cache_path) {
             return Ok(b);
         }
-        let b = tankobon_files::jxl_to_jpeg(&page.bytes, width)?;
+        let b = match to {
+            Decoded::Jpeg => tankobon_files::jxl_to_jpeg(&page.bytes, width)?,
+            Decoded::Grey => tankobon_files::jxl_to_grey_png(&page.bytes, width)?,
+        };
         decoded.put(&cache_path, &b);
         Ok::<_, FilesError>(b)
     })
     .await
     .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
-    Ok(([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, cache), (header::VARY, "Accept")], jpeg).into_response())
+    Ok(([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "private, max-age=86400"), (header::VARY, "Accept")], bytes).into_response())
 }
 
 #[derive(Deserialize)]

@@ -524,6 +524,13 @@ mod tests {
             let b = r.into_body().collect().await.expect("body").to_bytes();
             assert_eq!(&b[..2], &[0xFF, 0xD8]);
         }
+        // For an e-ink reader; it does not get the JPEG from the cache.
+        let r = router(f.state.clone())
+            .oneshot(Request::get(format!("{url}&as=grey")).body(Body::empty()).expect("request"))
+            .await
+            .expect("response");
+        assert_eq!(r.headers()[header::CONTENT_TYPE], "image/png");
+        assert_eq!(&r.into_body().collect().await.expect("body").to_bytes()[1..4], b"PNG");
     }
 
     #[tokio::test]
